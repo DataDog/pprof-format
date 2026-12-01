@@ -19,6 +19,9 @@ npm install pprof-format
 Pass only strings to `StringTable.dedup()`. If you already have a string table
 index, use that index directly.
 
+Public class fields are defined on each instance during construction. This
+bypasses inherited setters for those fields.
+
 ```js
 import {
   Function,
@@ -111,6 +114,9 @@ const copied = Profile.decode(profile.encode())
 console.log(copied)
 ```
 
+Use `profile.encode(buffer)` or `profile.encodeAsync(buffer)` to write into
+an existing buffer. The phase-specific buffer writers on `Profile` are private.
+
 ## OpenTelemetry profiles
 
 The `pprof-format/otel` entry point encodes and decodes the OpenTelemetry
@@ -170,7 +176,3 @@ const body = request.encode()
 // Decode from Uint8Array
 const copied = ExportProfilesServiceRequest.decode(body)
 ```
-
-Use `encode()` and `decode()` for message bytes. If you supply an output
-buffer, pass it to `encode(buffer)`. The field-level decode and buffer-writing
-helpers are not part of the public API.

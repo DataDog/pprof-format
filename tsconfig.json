@@ -1,12 +1,11 @@
 {
   "compilerOptions": {
     "target": "es2022",
-    "useDefineForClassFields": false,
+    "useDefineForClassFields": true,
     "module": "Node16",
     "rootDir": "src",
     "moduleResolution": "Node16",
     "declaration": true,
-    "stripInternal": true,
     "noImplicitAny": true,
     "preserveConstEnums": true,
     "sourceMap": true,

@@ -18,9 +18,10 @@ export const kTypeFixed64 = 1
 export const kTypeLengthDelim = 2
 export const kTypeFixed32 = 5
 
-export const kDecodeValue = Symbol()
-export const kEncodeToBuffer = Symbol.for('pprof-format.codec.v3.encodeToBuffer')
-export const kMeasure = Symbol.for('pprof-format.codec.v3.measure')
+// Prefer Buffer.from for speed; use TextEncoder in browsers.
+export const toUtf8 = typeof Buffer === 'undefined'
+  ? (value: string) => new TextEncoder().encode(value)
+  : (value: string) => Buffer.from(value, 'utf8')
 
 /* Private helpers. */
 
@@ -290,23 +291,21 @@ export function newEncodeContext(): EncodeContext {
 export abstract class Message {
   /** The encoded length of the message in bytes. */
   get length(): number {
-    return this[kMeasure](newEncodeContext())
+    return this._measure(newEncodeContext())
   }
 
   /** Measures the message, recording its submessages' lengths in `context`. */
-  /** @internal */
-  abstract [kMeasure](context: EncodeContext): number
+  abstract _measure(context: EncodeContext): number
 
   /** Encodes the message, reading its submessages' lengths from `context`. */
-  /** @internal */
-  abstract [kEncodeToBuffer](buffer: Uint8Array, offset: number, context: EncodeContext): number
+  abstract _encodeToBuffer(buffer: Uint8Array, offset: number, context: EncodeContext): number
 
   /** Encodes into the given buffer or a new one. Throws RangeError if too small. */
   encode(buffer?: Uint8Array): Uint8Array {
     const context = newEncodeContext()
-    const length = this[kMeasure](context)
+    const length = this._measure(context)
     const target = prepareBuffer(buffer, length)
-    verifyEncodedLength(this[kEncodeToBuffer](target, 0, context), length)
+    verifyEncodedLength(this._encodeToBuffer(target, 0, context), length)
     return target
   }
 }
@@ -508,7 +507,7 @@ type MeasureValue = (message: Message, context: EncodeContext) => number
 type EncodeValue = (message: Message, buffer: Uint8Array, offset: number, context: EncodeContext) => number
 
 function measureValue(message: Message, context: EncodeContext): number {
-  return message[kMeasure](context)
+  return message._measure(context)
 }
 
 export function measureMessageField(field: number, message: Message | undefined, context: EncodeContext): number {
@@ -530,7 +529,7 @@ function measureMessageFieldWith(
 }
 
 function encodeValue(message: Message, buffer: Uint8Array, offset: number, context: EncodeContext): number {
-  return message[kEncodeToBuffer](buffer, offset, context)
+  return message._encodeToBuffer(buffer, offset, context)
 }
 
 export function encodeMessageField(buffer: Uint8Array, offset: number, field: number, message: Message | undefined, context: EncodeContext): number {
@@ -560,7 +559,7 @@ export function measureMessageArrayField(
   field: number,
   messages: Message[],
   context: EncodeContext,
-  measureValueCallback: MeasureValue = measureValue,
+  measureValueCallback: MeasureValue,
 ): number {
   let total = 0
   for (const message of messages) {
@@ -575,7 +574,7 @@ export function encodeMessageArrayField(
   field: number,
   messages: Message[],
   context: EncodeContext,
-  encodeValueCallback: EncodeValue = encodeValue,
+  encodeValueCallback: EncodeValue,
 ): number {
   for (const message of messages) {
     offset = encodeMessageFieldWith(buffer, offset, field, message, context, encodeValueCallback)
@@ -584,23 +583,24 @@ export function encodeMessageArrayField(
 }
 
 /*
- * Skip mismatched wire types like unknown fields.
+ * Skip mismatched wire types like unknown fields. An undefined wire type means
+ * the caller omitted it when calling decodeValue directly, and is accepted.
  */
 
-export function isVarInt(wireType: number): boolean {
-  return wireType === kTypeVarInt
+export function isVarInt(wireType: number | undefined): boolean {
+  return wireType === undefined || wireType === kTypeVarInt
 }
 
-export function isLengthDelim(wireType: number): boolean {
-  return wireType === kTypeLengthDelim
+export function isLengthDelim(wireType: number | undefined): boolean {
+  return wireType === undefined || wireType === kTypeLengthDelim
 }
 
-export function isFixed64(wireType: number): boolean {
-  return wireType === kTypeFixed64
+export function isFixed64(wireType: number | undefined): boolean {
+  return wireType === undefined || wireType === kTypeFixed64
 }
 
 /** Accepts both packed and unpacked varints for repeated fields. */
-export function isPackedOrVarInt(wireType: number): boolean {
+export function isPackedOrVarInt(wireType: number | undefined): boolean {
   return isVarInt(wireType) || wireType === kTypeLengthDelim
 }
 
