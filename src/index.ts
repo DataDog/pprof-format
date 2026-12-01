@@ -258,7 +258,7 @@ export class Sample extends Message {
     let total = 0
     total += measurePackedNumbersField(SampleField.locationId, this.locationId, context)
     total += measurePackedNumbersField(SampleField.value, this.value, context)
-    total += measureMessageArrayField(SampleField.label, this.label, context)
+    total += measureMessageArrayField(SampleField.label, this.label, context, measureLabelValue)
     return total
   }
 
@@ -266,7 +266,7 @@ export class Sample extends Message {
   [kEncodeToBuffer](buffer: Uint8Array, offset: number, context: EncodeContext): number {
     offset = encodePackedNumbersField(buffer, offset, SampleField.locationId, this.locationId, context)
     offset = encodePackedNumbersField(buffer, offset, SampleField.value, this.value, context)
-    offset = encodeMessageArrayField(buffer, offset, SampleField.label, this.label, context)
+    offset = encodeMessageArrayField(buffer, offset, SampleField.label, this.label, context, encodeLabelValue)
     return offset
   }
 
@@ -498,7 +498,7 @@ export class Location extends Message {
     total += measureNumberField(LocationField.id, this.id)
     total += measureNumberField(LocationField.mappingId, this.mappingId)
     total += measureNumberField(LocationField.address, this.address)
-    total += measureMessageArrayField(LocationField.line, this.line, context)
+    total += measureMessageArrayField(LocationField.line, this.line, context, measureLineValue)
     total += measureBoolField(LocationField.isFolded, this.isFolded)
     return total
   }
@@ -508,7 +508,7 @@ export class Location extends Message {
     offset = encodeNumberField(buffer, offset, LocationField.id, this.id)
     offset = encodeNumberField(buffer, offset, LocationField.mappingId, this.mappingId)
     offset = encodeNumberField(buffer, offset, LocationField.address, this.address)
-    offset = encodeMessageArrayField(buffer, offset, LocationField.line, this.line, context)
+    offset = encodeMessageArrayField(buffer, offset, LocationField.line, this.line, context, encodeLineValue)
     offset = encodeBoolField(buffer, offset, LocationField.isFolded, this.isFolded)
     return offset
   }
@@ -671,11 +671,11 @@ export class Profile extends Message {
   /** @internal */
   [kMeasure](context: EncodeContext) {
     let total = 0
-    total += measureMessageArrayField(ProfileField.sampleType, this.sampleType, context)
-    total += measureMessageArrayField(ProfileField.sample, this.sample, context)
-    total += measureMessageArrayField(ProfileField.mapping, this.mapping, context)
-    total += measureMessageArrayField(ProfileField.location, this.location, context)
-    total += measureMessageArrayField(ProfileField.function, this.function, context)
+    total += measureMessageArrayField(ProfileField.sampleType, this.sampleType, context, measureValueTypeValue)
+    total += measureMessageArrayField(ProfileField.sample, this.sample, context, measureSampleValue)
+    total += measureMessageArrayField(ProfileField.mapping, this.mapping, context, measureMappingValue)
+    total += measureMessageArrayField(ProfileField.location, this.location, context, measureLocationValue)
+    total += measureMessageArrayField(ProfileField.function, this.function, context, measureFunctionValue)
     total += this.stringTable[kMeasure](ProfileField.stringTable)
     total += measureNumberField(ProfileField.dropFrames, this.dropFrames)
     total += measureNumberField(ProfileField.keepFrames, this.keepFrames)
@@ -690,23 +690,23 @@ export class Profile extends Message {
   }
 
   #encodeSampleTypesToBuffer(buffer: Uint8Array, offset: number, context: EncodeContext): number {
-    return encodeMessageArrayField(buffer, offset, ProfileField.sampleType, this.sampleType, context)
+    return encodeMessageArrayField(buffer, offset, ProfileField.sampleType, this.sampleType, context, encodeValueTypeValue)
   }
 
   #encodeSamplesToBuffer(buffer: Uint8Array, offset: number, context: EncodeContext): number {
-    return encodeMessageArrayField(buffer, offset, ProfileField.sample, this.sample, context)
+    return encodeMessageArrayField(buffer, offset, ProfileField.sample, this.sample, context, encodeSampleValue)
   }
 
   #encodeMappingsToBuffer(buffer: Uint8Array, offset: number, context: EncodeContext): number {
-    return encodeMessageArrayField(buffer, offset, ProfileField.mapping, this.mapping, context)
+    return encodeMessageArrayField(buffer, offset, ProfileField.mapping, this.mapping, context, encodeMappingValue)
   }
 
   #encodeLocationsToBuffer(buffer: Uint8Array, offset: number, context: EncodeContext): number {
-    return encodeMessageArrayField(buffer, offset, ProfileField.location, this.location, context)
+    return encodeMessageArrayField(buffer, offset, ProfileField.location, this.location, context, encodeLocationValue)
   }
 
   #encodeFunctionsToBuffer(buffer: Uint8Array, offset: number, context: EncodeContext): number {
-    return encodeMessageArrayField(buffer, offset, ProfileField.function, this.function, context)
+    return encodeMessageArrayField(buffer, offset, ProfileField.function, this.function, context, encodeFunctionValue)
   }
 
   #encodeBasicValuesToBuffer(buffer: Uint8Array, offset: number, context: EncodeContext): number {
@@ -834,4 +834,61 @@ export class Profile extends Message {
   static decode(buffer: Uint8Array, start = 0, end = buffer.length): Profile {
     return new this(decodeFields(buffer, this[kDecodeValue], start, end))
   }
+}
+
+// Separate call sites keep the symbol lookup specialized for each repeated message type.
+function measureLabelValue(message: Message, context: EncodeContext): number {
+  return message[kMeasure](context)
+}
+
+function encodeLabelValue(message: Message, buffer: Uint8Array, offset: number, context: EncodeContext): number {
+  return message[kEncodeToBuffer](buffer, offset, context)
+}
+
+function measureLineValue(message: Message, context: EncodeContext): number {
+  return message[kMeasure](context)
+}
+
+function encodeLineValue(message: Message, buffer: Uint8Array, offset: number, context: EncodeContext): number {
+  return message[kEncodeToBuffer](buffer, offset, context)
+}
+
+function measureValueTypeValue(message: Message, context: EncodeContext): number {
+  return message[kMeasure](context)
+}
+
+function measureSampleValue(message: Message, context: EncodeContext): number {
+  return message[kMeasure](context)
+}
+
+function measureMappingValue(message: Message, context: EncodeContext): number {
+  return message[kMeasure](context)
+}
+
+function measureLocationValue(message: Message, context: EncodeContext): number {
+  return message[kMeasure](context)
+}
+
+function measureFunctionValue(message: Message, context: EncodeContext): number {
+  return message[kMeasure](context)
+}
+
+function encodeValueTypeValue(message: Message, buffer: Uint8Array, offset: number, context: EncodeContext): number {
+  return message[kEncodeToBuffer](buffer, offset, context)
+}
+
+function encodeSampleValue(message: Message, buffer: Uint8Array, offset: number, context: EncodeContext): number {
+  return message[kEncodeToBuffer](buffer, offset, context)
+}
+
+function encodeMappingValue(message: Message, buffer: Uint8Array, offset: number, context: EncodeContext): number {
+  return message[kEncodeToBuffer](buffer, offset, context)
+}
+
+function encodeLocationValue(message: Message, buffer: Uint8Array, offset: number, context: EncodeContext): number {
+  return message[kEncodeToBuffer](buffer, offset, context)
+}
+
+function encodeFunctionValue(message: Message, buffer: Uint8Array, offset: number, context: EncodeContext): number {
+  return message[kEncodeToBuffer](buffer, offset, context)
 }

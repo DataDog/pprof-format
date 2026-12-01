@@ -504,19 +504,50 @@ export function decodeString(buffer: Uint8Array, start = 0, end = buffer.length)
   return textDecoder.decode(buffer.subarray(start, end))
 }
 
+type MeasureValue = (message: Message, context: EncodeContext) => number
+type EncodeValue = (message: Message, buffer: Uint8Array, offset: number, context: EncodeContext) => number
+
+function measureValue(message: Message, context: EncodeContext): number {
+  return message[kMeasure](context)
+}
+
 export function measureMessageField(field: number, message: Message | undefined, context: EncodeContext): number {
+  return measureMessageFieldWith(field, message, context, measureValue)
+}
+
+function measureMessageFieldWith(
+  field: number,
+  message: Message | undefined,
+  context: EncodeContext,
+  measureValue: MeasureValue,
+): number {
   if (message === undefined) return 0
   // Reserve the parent's slot first to match length-prefix order.
   const slot = context.lengths.push(0) - 1
-  const length = message[kMeasure](context)
+  const length = measureValue(message, context)
   context.lengths[slot] = length
   return measureTag(field) + varintLength(length) + length
 }
 
+function encodeValue(message: Message, buffer: Uint8Array, offset: number, context: EncodeContext): number {
+  return message[kEncodeToBuffer](buffer, offset, context)
+}
+
 export function encodeMessageField(buffer: Uint8Array, offset: number, field: number, message: Message | undefined, context: EncodeContext): number {
+  return encodeMessageFieldWith(buffer, offset, field, message, context, encodeValue)
+}
+
+function encodeMessageFieldWith(
+  buffer: Uint8Array,
+  offset: number,
+  field: number,
+  message: Message | undefined,
+  context: EncodeContext,
+  encodeValue: EncodeValue,
+): number {
   if (message === undefined) return offset
   offset = encodeMessageFieldHeader(buffer, offset, field, context)
-  return message[kEncodeToBuffer](buffer, offset, context)
+  return encodeValue(message, buffer, offset, context)
 }
 
 /** Encodes a message field's tag and recorded length, for encoding its fields separately. */
@@ -525,17 +556,29 @@ export function encodeMessageFieldHeader(buffer: Uint8Array, offset: number, fie
   return encodeNumber(buffer, offset, context.lengths[context.cursor++])
 }
 
-export function measureMessageArrayField(field: number, messages: Message[], context: EncodeContext): number {
+export function measureMessageArrayField(
+  field: number,
+  messages: Message[],
+  context: EncodeContext,
+  measureValueCallback: MeasureValue = measureValue,
+): number {
   let total = 0
   for (const message of messages) {
-    total += measureMessageField(field, message, context)
+    total += measureMessageFieldWith(field, message, context, measureValueCallback)
   }
   return total
 }
 
-export function encodeMessageArrayField(buffer: Uint8Array, offset: number, field: number, messages: Message[], context: EncodeContext): number {
+export function encodeMessageArrayField(
+  buffer: Uint8Array,
+  offset: number,
+  field: number,
+  messages: Message[],
+  context: EncodeContext,
+  encodeValueCallback: EncodeValue = encodeValue,
+): number {
   for (const message of messages) {
-    offset = encodeMessageField(buffer, offset, field, message, context)
+    offset = encodeMessageFieldWith(buffer, offset, field, message, context, encodeValueCallback)
   }
   return offset
 }
