@@ -298,6 +298,9 @@ test('message fields', async (t) => {
       calls = 0
       await profile.encodeAsync()
       assert.strictEqual(calls, 2, 'encodeAsync()')
+      calls = 0
+      await profile.encodeAsyncWithAllocator(length => new Uint8Array(length))
+      assert.strictEqual(calls, 2, 'encodeAsyncWithAllocator()')
     } finally {
       Label.prototype._measure = measure
     }
@@ -391,6 +394,29 @@ test('encoding checks', async (t) => {
 
   await t.test('rejects a buffer that is too small for async encoding', async () => {
     await assert.rejects(new Profile({ period: 300 }).encodeAsync(new Uint8Array(2)), RangeError)
+  })
+
+  await t.test('allocates the measured length once for async encoding', async () => {
+    const profile = new Profile({ period: 300 })
+    const expected = profile.encode()
+    const backing = new Uint8Array(expected.length + 2).fill(255)
+    const view = backing.subarray(1, -1)
+    let calls = 0
+    const encoded = await profile.encodeAsyncWithAllocator(length => {
+      assert.strictEqual(length, expected.length)
+      calls++
+      return view
+    })
+    assert.strictEqual(calls, 1)
+    assert.strictEqual(encoded, view)
+    assert.deepStrictEqual(encoded, expected)
+    assert.strictEqual(backing[0], 255)
+    assert.strictEqual(backing.at(-1), 255)
+  })
+
+  await t.test('rejects an undersized buffer from the allocator', async () => {
+    const profile = new Profile({ period: 300 })
+    await assert.rejects(profile.encodeAsyncWithAllocator(length => new Uint8Array(length - 1)), RangeError)
   })
 
   await t.test('detects an encoded length that differs from the measured one', () => {

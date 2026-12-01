@@ -298,6 +298,21 @@ test('Profile', async (t) => {
   await encodes(t, Profile, profileData, profileEncodings)
   await decodes(t, Profile, profileData, profileEncodings)
 
+  await t.test('keeps its encoding phases private', () => {
+    const profile = new Profile()
+    for (const method of [
+      '_encodeSampleTypesToBuffer',
+      '_encodeSamplesToBuffer',
+      '_encodeMappingsToBuffer',
+      '_encodeLocationsToBuffer',
+      '_encodeFunctionsToBuffer',
+      '_encodeBasicValuesToBuffer',
+      '_encodeToBufferAsync',
+    ]) {
+      assert.strictEqual(Reflect.has(profile, method), false, method)
+    }
+  })
+
   // Profiles additionally can be encoded asynchronously to break up
   // encoding into smaller chunks to have less latency impact.
   await t.test('async encoding', async (t: TestContext) => {
