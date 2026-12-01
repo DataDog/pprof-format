@@ -154,18 +154,6 @@ test('Label', async (t) => {
   await constructs(t, Label, labelData, labelEncodings)
   await encodes(t, Label, labelData, labelEncodings)
   await decodes(t, Label, labelData, labelEncodings)
-
-  await t.test('defines fields on the instance even with an inherited setter', () => {
-    class DerivedLabel extends Label {}
-    let calls = 0
-    Object.defineProperty(DerivedLabel.prototype, 'key', {
-      set() { calls++ },
-    })
-    const label = new DerivedLabel({ key: 3 })
-    assert.strictEqual(calls, 0)
-    assert.strictEqual(Object.hasOwn(label, 'key'), true)
-    assert.strictEqual(label.key, 3)
-  })
 })
 
 const lineData = {

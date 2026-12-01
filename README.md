@@ -19,9 +19,6 @@ npm install pprof-format
 Pass only strings to `StringTable.dedup()`. If you already have a string table
 index, use that index directly.
 
-Public class fields are defined on each instance during construction. This
-bypasses inherited setters for those fields.
-
 ```js
 import {
   Function,
