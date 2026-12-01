@@ -117,6 +117,12 @@ console.log(copied)
 Use `profile.encode(buffer)` or `profile.encodeAsync(buffer)` to write into
 an existing buffer. The phase-specific buffer writers on `Profile` are private.
 
+`profile.encodeAsyncWithAllocator(allocate)` calls `allocate(length)` once
+with the exact byte length. Return a `Uint8Array` view of that length to
+reuse storage across profiles of different sizes. Keep the profile and buffer
+unchanged until the encoding promise settles. Wait for downstream readers
+to finish before reusing the buffer.
+
 ## OpenTelemetry profiles
 
 The `pprof-format/otel` entry point encodes and decodes the OpenTelemetry

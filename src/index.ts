@@ -733,12 +733,21 @@ export class Profile extends Message {
   }
 
   /** Like encode(), but yields between phases. Do not mutate until it settles. */
-  async encodeAsync(buffer?: Uint8Array): Promise<Uint8Array> {
+  encodeAsync(buffer?: Uint8Array): Promise<Uint8Array> {
+    return this.#encodeAsync(buffer)
+  }
+
+  /** Calls the allocator with the measured byte length before encoding. */
+  encodeAsyncWithAllocator(allocate: (length: number) => Uint8Array): Promise<Uint8Array> {
+    return this.#encodeAsync(allocate)
+  }
+
+  async #encodeAsync(buffer?: Uint8Array | ((length: number) => Uint8Array)): Promise<Uint8Array> {
     const context = newEncodeContext()
     const length = this._measure(context)
-    buffer = prepareBuffer(buffer, length)
-    verifyEncodedLength(await this.#encodeToBufferAsync(buffer, 0, context), length)
-    return buffer
+    const target = prepareBuffer(typeof buffer === 'function' ? buffer(length) : buffer, length)
+    verifyEncodedLength(await this.#encodeToBufferAsync(target, 0, context), length)
+    return target
   }
 
   static decodeValue(data: ProfileInput, field: number, buffer: Uint8Array, start = 0, end = buffer.length, wireType?: number) {
