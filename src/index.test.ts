@@ -489,6 +489,15 @@ test('StringTable', async (t) => {
     assert.strictEqual(bufToHex(decoded.encode()), bufToHex(raw))
   })
 
+  await t.test('dedup finds decoded strings', () => {
+    const { stringTable } = Profile.decode(hexToBuf('3200' + '320161' + '320162'))
+
+    const positions = ['b', 'c', 'a', 'c'].map(value => stringTable.dedup(value))
+
+    assert.deepStrictEqual(positions, [2, 3, 1, 3])
+    assert.deepStrictEqual(stringTable.strings, ['', 'a', 'b', 'c'])
+  })
+
   await t.test('owns decoded string bytes after the input changes', () => {
     for (const ArrayType of [Uint8Array, NodeBuffer]) {
       for (const length of [0, 1, 64, 65]) {
