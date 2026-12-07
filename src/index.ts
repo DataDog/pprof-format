@@ -783,6 +783,18 @@ export type ProfileInput = {
   docUrl?: Numeric
 }
 
+/**
+ * The fields of a decoded profile. Its arrays already contain messages, and only
+ * the decoder references them, so the Profile constructor can keep them.
+ */
+class DecodedProfileInput {
+  sampleType?: Array<ValueType>
+  sample?: Array<Sample>
+  mapping?: Array<Mapping>
+  location?: Array<Location>
+  function?: Array<Function>
+}
+
 export class Profile extends Message {
   sampleType: Array<ValueType>
   sample: Array<Sample>
@@ -802,11 +814,19 @@ export class Profile extends Message {
 
   constructor(data: ProfileInput = {}) {
     super()
-    this.sampleType = (data.sampleType || []).map(ValueType.create)
-    this.sample = (data.sample || []).map(Sample.create)
-    this.mapping = (data.mapping || []).map(Mapping.create)
-    this.location = (data.location || []).map(Location.create)
-    this.function = (data.function || []).map(Function.create)
+    if (data instanceof DecodedProfileInput) {
+      this.sampleType = data.sampleType || []
+      this.sample = data.sample || []
+      this.mapping = data.mapping || []
+      this.location = data.location || []
+      this.function = data.function || []
+    } else {
+      this.sampleType = (data.sampleType || []).map(ValueType.create)
+      this.sample = (data.sample || []).map(Sample.create)
+      this.mapping = (data.mapping || []).map(Mapping.create)
+      this.location = (data.location || []).map(Location.create)
+      this.function = (data.function || []).map(Function.create)
+    }
     this.stringTable = data.stringTable || new StringTable()
     this.dropFrames = data.dropFrames || 0
     this.keepFrames = data.keepFrames || 0
@@ -980,6 +1000,6 @@ export class Profile extends Message {
    * fields and fields whose wire type differs from the declared one.
    */
   static decode(buffer: Uint8Array, start = 0, end = buffer.length): Profile {
-    return new this(decodeFields(buffer, this.decodeValue, start, end))
+    return new this(decodeFields<ProfileInput>(buffer, this.decodeValue, start, end, new DecodedProfileInput()))
   }
 }
