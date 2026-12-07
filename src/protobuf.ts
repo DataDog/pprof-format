@@ -25,8 +25,47 @@ export const toUtf8 = typeof Buffer === 'undefined'
 
 /* Private helpers. */
 
+/** Decodes a varint of 5 or more bytes, or of any length in malformed input. */
 function decodeBigNumber(buffer: Uint8Array, start = 0): bigint {
-  if (start >= buffer.length) return BigInt(0)
+  // Bitwise operators support only 32 bits, so decode each half separately
+  let low32 = 0
+  let high32 = 0
+  let length = 0
+  let byte: number
+  do {
+    byte = buffer[start + length]
+    const bits = byte & 0b01111111
+    const shift = 7 * length
+    if (shift < 28) {
+      low32 |= bits << shift
+    } else if (shift === 28) {
+      // The fifth byte's low 4 bits are in one half and its high 3 in the other
+      low32 |= bits << 28
+      high32 = bits >>> 4
+    } else {
+      high32 |= bits << (shift - 32)
+    }
+    length++
+  } while (byte >= 0b10000000 && length < 10)
+
+  // The first 9 bytes hold 63 bits, so the tenth can hold only one
+  const exceeds64Bits = length === 10 && byte > 1
+  if (exceeds64Bits) return decodeOversizedNumber(buffer, start)
+
+  return toBigUint64(low32, high32)
+}
+
+const bigintView = new DataView(new ArrayBuffer(8))
+
+function toBigUint64(low32: number, high32: number): bigint {
+  // Compiles to one inline allocation, unlike BigInt()
+  bigintView.setInt32(0, low32, true)
+  bigintView.setInt32(4, high32, true)
+  return bigintView.getBigUint64(0, true)
+}
+
+// Decodes a malformed varint whose value exceeds 64 bits
+function decodeOversizedNumber(buffer: Uint8Array, start: number): bigint {
   // The low 4 bytes hold 28 bits and the rest at most 42, so both fit in a
   // Number exactly
   let lo = 0
@@ -44,7 +83,6 @@ function decodeBigNumber(buffer: Uint8Array, start = 0): bigint {
     }
     i++
   } while (byte >= 0b10000000)
-  if (hi < 2 ** 25) return BigInt(hi * 2 ** 28 + lo)
   return (BigInt(hi) << 28n) | BigInt(lo)
 }
 
