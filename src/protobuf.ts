@@ -25,6 +25,12 @@ export const toUtf8 = typeof Buffer === 'undefined'
 
 /* Private helpers. */
 
+// Returns the index after the varint at `start`, or `end` if it is cut off
+export function varintEnd(buffer: Uint8Array, start: number, end: number): number {
+  while (start < end && buffer[start++] >= 0b10000000);
+  return start
+}
+
 /** Decodes a varint of 5 or more bytes, or of any length in malformed input. */
 function decodeBigNumber(buffer: Uint8Array, start = 0): bigint {
   // Bitwise operators support only 32 bits, so decode each half separately
@@ -148,22 +154,35 @@ export function decodeNumber(buffer: Uint8Array, start = 0, end = buffer.length)
   return decodeSmallNumber(buffer, start, end)
 }
 
-export function decodeNumbers(buffer: Uint8Array, from = 0, to = buffer.length): Array<Numeric> {
-  const values = []
-  let start = from
+// Slicing this allocates each result once at its final size, unlike growing one
+const decodedNumbers: Array<Numeric> = []
 
-  for (let i = from; i < to; i++) {
-    if ((buffer[i] & 0b10000000) === 0) {
-      if (i - start >= 4) {
-        values.push(decodeBigNumber(buffer, start))
-      } else {
-        values.push(decodeSmallNumber(buffer, start, i + 1))
-      }
-      start = i + 1
+export function decodeNumbers(buffer: Uint8Array, from = 0, to = buffer.length): Array<Numeric> {
+  // Ignore a varint cut off by the end of the range
+  while (to > from && buffer[to - 1] >= 0b10000000) to--
+
+  let count = 0
+  let index = from
+  while (index < to) {
+    const start = index
+    let value = 0
+    let shift = 0
+    for (; shift < 28; shift += 7) {
+      const byte = buffer[index++]
+      value |= (byte & 0b01111111) << shift
+      const isLastByte = (byte & 0b10000000) === 0
+      if (isLastByte) break
     }
+
+    const isBig = shift === 28
+    if (isBig) index = varintEnd(buffer, index, to)
+    decodedNumbers[count++] = isBig ? decodeBigNumber(buffer, start) : value
   }
 
-  return values
+  const numbers = decodedNumbers.slice(0, count)
+  // Keeping a rare long field would retain its memory forever
+  if (count > 2 ** 14) decodedNumbers.length = 0
+  return numbers
 }
 
 const twoTo63 = 2n ** 63n
