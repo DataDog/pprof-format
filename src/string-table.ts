@@ -54,7 +54,7 @@ function utf8Writer(buffer: Uint8Array): (value: string, offset: number) => void
 export class StringTable {
   strings = new Array<string>()
   #byteLengths = new Array<number>()
-  // The bytes of strings read from a profile, which re-encoding reproduces exactly
+  // The bytes of decoded strings that may not re-encode to the same bytes
   #decoded = new Array<Uint8Array | undefined>()
   // Excludes strings decoded since the last dedup(), because only dedup() reads it
   #positions = new Map<string, number>()
@@ -135,7 +135,10 @@ export class StringTable {
   }
 
   _decodeString(buffer: Uint8Array) {
-    const position = this.#add(decodeString(buffer), buffer.length)
+    const value = decodeString(buffer)
+    const position = this.#add(value, buffer.length)
+    // Invalid UTF-8 decodes to U+FFFD, and valid UTF-8 re-encodes to the same bytes
+    if (!value.includes('\uFFFD')) return
     this.#decoded[position] = buffer.length <= 64 || typeof Buffer === 'undefined'
       ? new Uint8Array(buffer)
       : Buffer.from(buffer)

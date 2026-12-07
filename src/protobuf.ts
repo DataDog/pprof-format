@@ -580,7 +580,8 @@ export function encodeStringArrayField(buffer: Uint8Array, offset: number, field
 }
 
 export function decodeString(buffer: Uint8Array, start = 0, end = buffer.length): string {
-  return textDecoder.decode(buffer.subarray(start, end))
+  const isWhole = start === 0 && end === buffer.length
+  return textDecoder.decode(isWhole ? buffer : buffer.subarray(start, end))
 }
 
 export function measureMessageField(field: number, message: Message | undefined, context: EncodeContext): number {
