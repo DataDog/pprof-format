@@ -332,6 +332,8 @@ export class Sample extends Message {
       }
       switch (tag) {
         case SampleField.locationId << 3 | kTypeLengthDelim:
+          locationId = pushAll(decodeStack(buffer, valueStart, index), locationId)
+          break
         case SampleField.locationId << 3 | kTypeVarInt:
           locationId = pushAll(decodeNumbers(buffer, valueStart, index), locationId)
           break
@@ -353,6 +355,102 @@ export class Sample extends Message {
     if (label !== undefined) sample.label = label
     return sample
   }
+}
+
+const views = new WeakMap<Uint8Array, DataView>()
+
+function viewOf(buffer: Uint8Array): DataView {
+  let view = views.get(buffer)
+  if (view === undefined) {
+    // Without a length, the view stays valid if a resizable buffer grows
+    view = new DataView(buffer.buffer, buffer.byteOffset)
+    views.set(buffer, view)
+  }
+  return view
+}
+
+/*
+ * The last stack that decodeStack() decoded. A stack lists its outermost frames
+ * last, and consecutive samples often share them, so decodeStack() reuses the IDs
+ * of the bytes that a stack and the last one both end with.
+ *
+ * The bytes and IDs are at the ends of their arrays, so what two stacks share is at
+ * the same indices. For example, when [8, 9, 300, 5] follows [1, 300, 5]:
+ *
+ *   bytes  ... .. 01 ac 02 05    IDs  ... . 1 300 5
+ *   bytes  ... 08 09 ac 02 05    IDs  ... 8 9 300 5
+ *                    ^^^^^^^^                 ^^^^^
+ */
+const lastStackCapacity = 2 ** 14
+// A copy, because the caller may reuse its buffer
+const lastStackBytes = new Uint8Array(lastStackCapacity)
+const lastStackView = new DataView(lastStackBytes.buffer)
+const lastStackIds = Array.from<Numeric>({ length: lastStackCapacity }).fill(0)
+// Maps the index of an ID's first byte to the index of the ID. The last element is
+// for the end of the stack.
+const lastStackIdIndices = new Uint16Array(lastStackCapacity + 1).fill(lastStackCapacity)
+// The index of the stack's first byte
+let lastStackStart = lastStackCapacity
+
+/** Decodes packed location IDs, like decodeNumbers(). */
+function decodeStack(buffer: Uint8Array, start: number, end: number): Array<Numeric> {
+  const fitsLastStack = end <= buffer.length && end - start <= lastStackCapacity
+  if (!fitsLastStack) return decodeNumbers(buffer, start, end)
+
+  // Ignore an ID cut off by the end of the range
+  while (end > start && buffer[end - 1] >= 0b10000000) end--
+
+  // Added to a byte's index in the buffer, gives its index in lastStackBytes
+  const shift = lastStackCapacity - end
+  const sharedStart = findSharedIds(buffer, start, end)
+  let idIndex = lastStackIdIndices[sharedStart + shift]
+
+  // Leaves no last stack if decoding an ID throws
+  lastStackStart = lastStackCapacity
+
+  // Goes backward, because only the index of the last ID to decode is known
+  let idEnd = sharedStart
+  while (idEnd > start) {
+    let idStart = idEnd - 1
+    lastStackBytes[idStart + shift] = buffer[idStart]
+    while (idStart > start && buffer[idStart - 1] >= 0b10000000) {
+      idStart--
+      lastStackBytes[idStart + shift] = buffer[idStart]
+    }
+
+    idIndex--
+    lastStackIds[idIndex] = decodeNumber(buffer, idStart, idEnd)
+    lastStackIdIndices[idStart + shift] = idIndex
+    idEnd = idStart
+  }
+  lastStackStart = start + shift
+
+  return lastStackIds.slice(idIndex)
+}
+
+/**
+ * Returns where the IDs that the stack and the last one both end with start, or
+ * `end` if they share none. Excludes the first of those IDs.
+ */
+function findSharedIds(buffer: Uint8Array, start: number, end: number): number {
+  const shift = lastStackCapacity - end
+  const minStart = Math.max(start, lastStackStart - shift)
+  let sharedStart = end
+
+  const view = viewOf(buffer)
+  // Comparing four bytes at a time first is faster
+  while (
+    sharedStart - 4 >= minStart &&
+    view.getInt32(sharedStart - 4, true) === lastStackView.getInt32(sharedStart - 4 + shift, true)
+  ) {
+    sharedStart -= 4
+  }
+  while (sharedStart > minStart && buffer[sharedStart - 1] === lastStackBytes[sharedStart - 1 + shift]) {
+    sharedStart--
+  }
+
+  // The first shared byte may be in the middle of an ID whose first bytes differ
+  return varintEnd(buffer, sharedStart, end)
 }
 
 export type MappingInput = {

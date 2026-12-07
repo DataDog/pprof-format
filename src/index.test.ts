@@ -427,6 +427,47 @@ test('decoding a sample of a profile', async (t) => {
   }
 })
 
+test('decoding samples whose stacks end with the same bytes', async (t) => {
+  const cases: Array<[string, Array<number | bigint>[]]> = [
+    ['shared callers', [[1, 2, 3, 4, 5, 6, 7, 8], [9, 4, 5, 6, 7, 8], [10, 11, 9, 4, 5, 6, 7, 8]]],
+    ['identical stacks', [[300, 2, 3], [300, 2, 3]]],
+    // 133 and 134 are encoded as 8501 and 8601
+    ['IDs that differ in their first byte', [[133, 2], [134, 2], [1, 2], [133, 2]]],
+    ['shared big IDs', [[1, 2n ** 63n, 2n ** 40n], [2n ** 63n, 2n ** 40n], [3, 2n ** 40n]]],
+    ['an empty stack', [[1, 2], [], [1, 2]]],
+    ['a long stack', [[1, 2], Array.from({ length: 20_000 }, (_, i) => i + 1), [1, 2]]]
+  ]
+  for (const [name, stacks] of cases) {
+    await t.test(name, () => {
+      const buffer = new Profile({ sample: stacks.map(locationId => ({ locationId })) }).encode()
+
+      const decoded = Profile.decode(buffer)
+
+      assert.deepStrictEqual(decoded.sample.map(sample => sample.locationId), stacks)
+    })
+  }
+
+  await t.test('decoded after a range that extends past the buffer', () => {
+    const declaring4Ids = hexToBuf('1206' + '0a0401')
+    const outOfRange = Profile.decode(declaring4Ids, 0, 8)
+
+    const decoded = Profile.decode(hexToBuf('1205' + '0a03010000'))
+
+    assert.deepStrictEqual(outOfRange.sample[0].locationId, [1, 0, 0, 0])
+    assert.deepStrictEqual(decoded.sample[0].locationId, [1, 0, 0])
+  })
+
+  await t.test('decoded again after mutations', () => {
+    const buffer = hexToBuf('1205' + '0a03010203')
+    Profile.decode(buffer).sample[0].locationId.fill(9)
+    buffer[5] = 7
+
+    const decoded = Profile.decode(buffer)
+
+    assert.deepStrictEqual(decoded.sample[0].locationId, [1, 7, 3])
+  })
+})
+
 function encodeStringTable(strings: StringTable) {
   return strings.strings.map(s => {
     const buf = new TextEncoder().encode(s)
