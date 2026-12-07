@@ -617,7 +617,36 @@ export class Line extends Message {
   }
 
   static decode(buffer: Uint8Array, start = 0, end = buffer.length): Line {
-    return new this(decodeFields(buffer, this.decodeValue, start, end))
+    let functionId: Numeric = 0
+    let line: Numeric = 0
+    let column: Numeric = 0
+
+    let index = start
+    while (index < end) {
+      const tag = buffer[index++]
+      const valueStart = index
+      let value: Numeric = index < end ? buffer[index++] : 0
+      if (value >= 0b10000000) {
+        index = varintEnd(buffer, index, end)
+        value = decodeNumber(buffer, valueStart, index)
+      }
+      switch (tag) {
+        case LineField.functionId << 3 | kTypeVarInt:
+          functionId = value
+          break
+        case LineField.line << 3 | kTypeVarInt:
+          line = value
+          break
+        case LineField.column << 3 | kTypeVarInt:
+          column = value
+          break
+        default:
+          // An unknown field or an unusual encoding
+          return new this(decodeFields(buffer, this.decodeValue, start, end))
+      }
+    }
+
+    return new this({ functionId, line, column })
   }
 }
 
@@ -645,7 +674,7 @@ export class Location extends Message {
     this.id = data.id || 0
     this.mappingId = data.mappingId || 0
     this.address = data.address || 0
-    this.line = (data.line || []).map(Line.create)
+    this.line = data.line ? data.line.map(Line.create) : []
     this.isFolded = !!data.isFolded
   }
 
@@ -689,7 +718,50 @@ export class Location extends Message {
   }
 
   static decode(buffer: Uint8Array, start = 0, end = buffer.length): Location {
-    return new this(decodeFields(buffer, this.decodeValue, start, end))
+    let id: Numeric = 0
+    let mappingId: Numeric = 0
+    let address: Numeric = 0
+    let line: Array<Line> | undefined
+    let isFolded = false
+
+    let index = start
+    while (index < end) {
+      const tag = buffer[index++]
+      const valueStart = index
+      let value: Numeric = index < end ? buffer[index++] : 0
+      if (value >= 0b10000000) {
+        index = varintEnd(buffer, index, end)
+        value = decodeNumber(buffer, valueStart, index)
+      }
+      switch (tag) {
+        case LocationField.id << 3 | kTypeVarInt:
+          id = value
+          break
+        case LocationField.mappingId << 3 | kTypeVarInt:
+          mappingId = value
+          break
+        case LocationField.address << 3 | kTypeVarInt:
+          address = value
+          break
+        case LocationField.line << 3 | kTypeLengthDelim: {
+          const lineStart = index
+          index = Math.min(lineStart + Number(value), end)
+          line = push(Line.decode(buffer, lineStart, index), line)
+          break
+        }
+        case LocationField.isFolded << 3 | kTypeVarInt:
+          isFolded = !!value
+          break
+        default:
+          // An unknown field or an unusual encoding
+          return new this(decodeFields(buffer, this.decodeValue, start, end))
+      }
+    }
+
+    const location = new this({ id, mappingId, address, isFolded })
+    // Passing this to the constructor would copy it
+    if (line !== undefined) location.line = line
+    return location
   }
 }
 
@@ -761,7 +833,44 @@ export class Function extends Message {
   }
 
   static decode(buffer: Uint8Array, start = 0, end = buffer.length): Function {
-    return new this(decodeFields(buffer, this.decodeValue, start, end))
+    let id: Numeric = 0
+    let name: Numeric = 0
+    let systemName: Numeric = 0
+    let filename: Numeric = 0
+    let startLine: Numeric = 0
+
+    let index = start
+    while (index < end) {
+      const tag = buffer[index++]
+      const valueStart = index
+      let value: Numeric = index < end ? buffer[index++] : 0
+      if (value >= 0b10000000) {
+        index = varintEnd(buffer, index, end)
+        value = decodeNumber(buffer, valueStart, index)
+      }
+      switch (tag) {
+        case FunctionField.id << 3 | kTypeVarInt:
+          id = value
+          break
+        case FunctionField.name << 3 | kTypeVarInt:
+          name = value
+          break
+        case FunctionField.systemName << 3 | kTypeVarInt:
+          systemName = value
+          break
+        case FunctionField.filename << 3 | kTypeVarInt:
+          filename = value
+          break
+        case FunctionField.startLine << 3 | kTypeVarInt:
+          startLine = value
+          break
+        default:
+          // An unknown field or an unusual encoding
+          return new this(decodeFields(buffer, this.decodeValue, start, end))
+      }
+    }
+
+    return new this({ id, name, systemName, filename, startLine })
   }
 }
 

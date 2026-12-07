@@ -427,6 +427,43 @@ test('decoding a sample of a profile', async (t) => {
   }
 })
 
+test('decoding locations and functions of a profile', async (t) => {
+  const unknownField = '7801'
+  const location = new Location({ id: 1, mappingId: 2, address: 3, line: [{ functionId: 4, line: 5 }], isFolded: true })
+  const locationFields = '0801' + '1002' + '1803' + '2801'
+  const locationCases: Array<[string, string]> = [
+    ['a location', locationFields + '2204' + '08041005'],
+    ['a location with an unknown field', unknownField + locationFields + '2204' + '08041005'],
+    ['a line with an unknown field', locationFields + '2206' + unknownField + '08041005'],
+    ['a line of 128 bytes', locationFields + '228001' + '08041005'.repeat(32)]
+  ]
+  for (const [name, encoded] of locationCases) {
+    await t.test(name, () => {
+      const buffer = hexToBuf(`22${hexVarInt(encoded.length / 2)}${encoded}`)
+
+      const decoded = Profile.decode(buffer)
+
+      assert.deepStrictEqual(decoded.location, [location])
+    })
+  }
+
+  const func = new Function({ id: 1, name: 2, systemName: 3, filename: 4, startLine: 300 })
+  const functionFields = '0801' + '1002' + '1803' + '2004' + '28ac02'
+  const functionCases: Array<[string, string]> = [
+    ['a function', functionFields],
+    ['a function with an unknown field', unknownField + functionFields]
+  ]
+  for (const [name, encoded] of functionCases) {
+    await t.test(name, () => {
+      const buffer = hexToBuf(`2a${hexVarInt(encoded.length / 2)}${encoded}`)
+
+      const decoded = Profile.decode(buffer)
+
+      assert.deepStrictEqual(decoded.function, [func])
+    })
+  }
+})
+
 test('decoding samples whose stacks end with the same bytes', async (t) => {
   const cases: Array<[string, Array<number | bigint>[]]> = [
     ['shared callers', [[1, 2, 3, 4, 5, 6, 7, 8], [9, 4, 5, 6, 7, 8], [10, 11, 9, 4, 5, 6, 7, 8]]],
