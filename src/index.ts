@@ -19,6 +19,8 @@ import {
   isLengthDelim,
   isPackedOrVarInt,
   isVarInt,
+  kTypeLengthDelim,
+  kTypeVarInt,
   measureBoolField,
   measureMessageArrayField,
   measureMessageField,
@@ -30,6 +32,7 @@ import {
   pushAll,
   verifyEncodedLength,
   yieldToEventLoop,
+  varintEnd,
 } from './protobuf.js'
 import { StringTable, emptyTableToken } from './string-table.js'
 
@@ -218,7 +221,40 @@ export class Label extends Message {
   }
 
   static decode(buffer: Uint8Array, start = 0, end = buffer.length): Label {
-    return new this(decodeFields(buffer, this.decodeValue, start, end))
+    let key: Numeric = 0
+    let str: Numeric = 0
+    let num: Numeric = 0
+    let numUnit: Numeric = 0
+
+    let index = start
+    while (index < end) {
+      const tag = buffer[index++]
+      const valueStart = index
+      let value: Numeric = index < end ? buffer[index++] : 0
+      if (value >= 0b10000000) {
+        index = varintEnd(buffer, index, end)
+        value = decodeNumber(buffer, valueStart, index)
+      }
+      switch (tag) {
+        case LabelField.key << 3 | kTypeVarInt:
+          key = value
+          break
+        case LabelField.str << 3 | kTypeVarInt:
+          str = value
+          break
+        case LabelField.num << 3 | kTypeVarInt:
+          num = value
+          break
+        case LabelField.numUnit << 3 | kTypeVarInt:
+          numUnit = value
+          break
+        default:
+          // An unknown field or an unusual encoding
+          return new this(decodeFields(buffer, this.decodeValue, start, end))
+      }
+    }
+
+    return new this({ key, str, num, numUnit })
   }
 }
 
@@ -241,7 +277,7 @@ export class Sample extends Message {
     super()
     this.locationId = data.locationId || []
     this.value = data.value || []
-    this.label = (data.label || []).map(Label.create)
+    this.label = data.label ? data.label.map(Label.create) : []
   }
 
   _measure(context: EncodeContext) {
@@ -274,7 +310,48 @@ export class Sample extends Message {
   }
 
   static decode(buffer: Uint8Array, start = 0, end = buffer.length): Sample {
-    return new this(decodeFields(buffer, this.decodeValue, start, end))
+    let locationId: Array<Numeric> | undefined
+    let values: Array<Numeric> | undefined
+    let label: Array<Label> | undefined
+
+    let index = start
+    while (index < end) {
+      const tag = buffer[index++]
+      let valueStart = index
+      // The length of a length-delimited field, or the value of a varint field
+      let value: Numeric = index < end ? buffer[index++] : 0
+      if (value >= 0b10000000) {
+        index = varintEnd(buffer, index, end)
+        value = decodeNumber(buffer, valueStart, index)
+      }
+      const wireType = tag & 0b111
+      if (wireType === kTypeLengthDelim) {
+        const length = Number(value)
+        valueStart = index
+        index = Math.min(valueStart + length, end)
+      }
+      switch (tag) {
+        case SampleField.locationId << 3 | kTypeLengthDelim:
+        case SampleField.locationId << 3 | kTypeVarInt:
+          locationId = pushAll(decodeNumbers(buffer, valueStart, index), locationId)
+          break
+        case SampleField.value << 3 | kTypeLengthDelim:
+        case SampleField.value << 3 | kTypeVarInt:
+          values = pushAll(decodeNumbers(buffer, valueStart, index), values)
+          break
+        case SampleField.label << 3 | kTypeLengthDelim:
+          label = push(Label.decode(buffer, valueStart, index), label)
+          break
+        default:
+          // An unknown field or an unusual encoding
+          return new this(decodeFields(buffer, this.decodeValue, start, end))
+      }
+    }
+
+    const sample = new this({ locationId, value: values })
+    // Passing this to the constructor would copy it
+    if (label !== undefined) sample.label = label
+    return sample
   }
 }
 

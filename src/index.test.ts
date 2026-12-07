@@ -407,6 +407,26 @@ test('decoding a byte range', async (t) => {
   })
 })
 
+test('decoding a sample of a profile', async (t) => {
+  const unknownField = '3801'
+  const cases: Array<[string, string]> = [
+    ['packed fields', '0a020102' + '12020304' + '1a020805'],
+    ['unpacked fields', '0801' + '0802' + '1003' + '1004' + '1a020805'],
+    ['an unknown field', unknownField + '0a020102' + '12020304' + '1a020805'],
+    ['a label with an unknown field', '0a020102' + '12020304' + `1a04${unknownField}0805`],
+    ['a repeated packed field', '0a0101' + '0a0102' + '12020304' + '1a020805']
+  ]
+  for (const [name, encoded] of cases) {
+    await t.test(name, () => {
+      const buffer = hexToBuf(`12${hexVarInt(encoded.length / 2)}${encoded}`)
+
+      const [sample] = Profile.decode(buffer).sample
+
+      assert.deepStrictEqual(sample, new Sample({ locationId: [1, 2], value: [3, 4], label: [{ key: 5 }] }))
+    })
+  }
+})
+
 function encodeStringTable(strings: StringTable) {
   return strings.strings.map(s => {
     const buf = new TextEncoder().encode(s)
