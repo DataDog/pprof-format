@@ -19,6 +19,8 @@ import {
   isLengthDelim,
   isPackedOrVarInt,
   isVarInt,
+  kTypeLengthDelim,
+  kTypeVarInt,
   measureBoolField,
   measureMessageArrayField,
   measureMessageField,
@@ -30,6 +32,7 @@ import {
   pushAll,
   verifyEncodedLength,
   yieldToEventLoop,
+  varintEnd,
 } from './protobuf.js'
 import { StringTable, emptyTableToken } from './string-table.js'
 
@@ -218,7 +221,40 @@ export class Label extends Message {
   }
 
   static decode(buffer: Uint8Array, start = 0, end = buffer.length): Label {
-    return new this(decodeFields(buffer, this.decodeValue, start, end))
+    let key: Numeric = 0
+    let str: Numeric = 0
+    let num: Numeric = 0
+    let numUnit: Numeric = 0
+
+    let index = start
+    while (index < end) {
+      const tag = buffer[index++]
+      const valueStart = index
+      let value: Numeric = index < end ? buffer[index++] : 0
+      if (value >= 0b10000000) {
+        index = varintEnd(buffer, index, end)
+        value = decodeNumber(buffer, valueStart, index)
+      }
+      switch (tag) {
+        case LabelField.key << 3 | kTypeVarInt:
+          key = value
+          break
+        case LabelField.str << 3 | kTypeVarInt:
+          str = value
+          break
+        case LabelField.num << 3 | kTypeVarInt:
+          num = value
+          break
+        case LabelField.numUnit << 3 | kTypeVarInt:
+          numUnit = value
+          break
+        default:
+          // An unknown field or an unusual encoding
+          return new this(decodeFields(buffer, this.decodeValue, start, end))
+      }
+    }
+
+    return new this({ key, str, num, numUnit })
   }
 }
 
@@ -241,7 +277,7 @@ export class Sample extends Message {
     super()
     this.locationId = data.locationId || []
     this.value = data.value || []
-    this.label = (data.label || []).map(Label.create)
+    this.label = data.label ? data.label.map(Label.create) : []
   }
 
   _measure(context: EncodeContext) {
@@ -274,8 +310,147 @@ export class Sample extends Message {
   }
 
   static decode(buffer: Uint8Array, start = 0, end = buffer.length): Sample {
-    return new this(decodeFields(buffer, this.decodeValue, start, end))
+    let locationId: Array<Numeric> | undefined
+    let values: Array<Numeric> | undefined
+    let label: Array<Label> | undefined
+
+    let index = start
+    while (index < end) {
+      const tag = buffer[index++]
+      let valueStart = index
+      // The length of a length-delimited field, or the value of a varint field
+      let value: Numeric = index < end ? buffer[index++] : 0
+      if (value >= 0b10000000) {
+        index = varintEnd(buffer, index, end)
+        value = decodeNumber(buffer, valueStart, index)
+      }
+      const wireType = tag & 0b111
+      if (wireType === kTypeLengthDelim) {
+        const length = Number(value)
+        valueStart = index
+        index = Math.min(valueStart + length, end)
+      }
+      switch (tag) {
+        case SampleField.locationId << 3 | kTypeLengthDelim:
+          locationId = pushAll(decodeStack(buffer, valueStart, index), locationId)
+          break
+        case SampleField.locationId << 3 | kTypeVarInt:
+          locationId = pushAll(decodeNumbers(buffer, valueStart, index), locationId)
+          break
+        case SampleField.value << 3 | kTypeLengthDelim:
+        case SampleField.value << 3 | kTypeVarInt:
+          values = pushAll(decodeNumbers(buffer, valueStart, index), values)
+          break
+        case SampleField.label << 3 | kTypeLengthDelim:
+          label = push(Label.decode(buffer, valueStart, index), label)
+          break
+        default:
+          // An unknown field or an unusual encoding
+          return new this(decodeFields(buffer, this.decodeValue, start, end))
+      }
+    }
+
+    const sample = new this({ locationId, value: values })
+    // Passing this to the constructor would copy it
+    if (label !== undefined) sample.label = label
+    return sample
   }
+}
+
+const views = new WeakMap<Uint8Array, DataView>()
+
+function viewOf(buffer: Uint8Array): DataView {
+  let view = views.get(buffer)
+  if (view === undefined) {
+    // Without a length, the view stays valid if a resizable buffer grows
+    view = new DataView(buffer.buffer, buffer.byteOffset)
+    views.set(buffer, view)
+  }
+  return view
+}
+
+/*
+ * The last stack that decodeStack() decoded. A stack lists its outermost frames
+ * last, and consecutive samples often share them, so decodeStack() reuses the IDs
+ * of the bytes that a stack and the last one both end with.
+ *
+ * The bytes and IDs are at the ends of their arrays, so what two stacks share is at
+ * the same indices. For example, when [8, 9, 300, 5] follows [1, 300, 5]:
+ *
+ *   bytes  ... .. 01 ac 02 05    IDs  ... . 1 300 5
+ *   bytes  ... 08 09 ac 02 05    IDs  ... 8 9 300 5
+ *                    ^^^^^^^^                 ^^^^^
+ */
+const lastStackCapacity = 2 ** 14
+// A copy, because the caller may reuse its buffer
+const lastStackBytes = new Uint8Array(lastStackCapacity)
+const lastStackView = new DataView(lastStackBytes.buffer)
+const lastStackIds = Array.from<Numeric>({ length: lastStackCapacity }).fill(0)
+// Maps the index of an ID's first byte to the index of the ID. The last element is
+// for the end of the stack.
+const lastStackIdIndices = new Uint16Array(lastStackCapacity + 1).fill(lastStackCapacity)
+// The index of the stack's first byte
+let lastStackStart = lastStackCapacity
+
+/** Decodes packed location IDs, like decodeNumbers(). */
+function decodeStack(buffer: Uint8Array, start: number, end: number): Array<Numeric> {
+  const fitsLastStack = end <= buffer.length && end - start <= lastStackCapacity
+  if (!fitsLastStack) return decodeNumbers(buffer, start, end)
+
+  // Ignore an ID cut off by the end of the range
+  while (end > start && buffer[end - 1] >= 0b10000000) end--
+
+  // Added to a byte's index in the buffer, gives its index in lastStackBytes
+  const shift = lastStackCapacity - end
+  const sharedStart = findSharedIds(buffer, start, end)
+  let idIndex = lastStackIdIndices[sharedStart + shift]
+
+  // Leaves no last stack if decoding an ID throws
+  lastStackStart = lastStackCapacity
+
+  // Goes backward, because only the index of the last ID to decode is known
+  let idEnd = sharedStart
+  while (idEnd > start) {
+    let idStart = idEnd - 1
+    lastStackBytes[idStart + shift] = buffer[idStart]
+    while (idStart > start && buffer[idStart - 1] >= 0b10000000) {
+      idStart--
+      lastStackBytes[idStart + shift] = buffer[idStart]
+    }
+
+    idIndex--
+    lastStackIds[idIndex] = decodeNumber(buffer, idStart, idEnd)
+    lastStackIdIndices[idStart + shift] = idIndex
+    idEnd = idStart
+  }
+  lastStackStart = start + shift
+
+  return lastStackIds.slice(idIndex)
+}
+
+/**
+ * Returns where the IDs that the stack and the last one both end with start, or
+ * `end` if they share none. Excludes the first of those IDs.
+ */
+function findSharedIds(buffer: Uint8Array, start: number, end: number): number {
+  const shift = lastStackCapacity - end
+  const minStart = Math.max(start, lastStackStart - shift)
+  let sharedStart = end
+
+  const view = viewOf(buffer)
+  // Comparing four bytes at a time first is faster
+  while (
+    sharedStart - 4 >= minStart &&
+    view.getInt32(sharedStart - 4, true) === lastStackView.getInt32(sharedStart - 4 + shift, true)
+  ) {
+    sharedStart -= 4
+  }
+  while (sharedStart > minStart && buffer[sharedStart - 1] === lastStackBytes[sharedStart - 1 + shift]) {
+    sharedStart--
+  }
+
+  // The first shared byte may be in the middle of an ID whose first bytes differ
+  return varintEnd(buffer, sharedStart, end)
 }
 
 export type MappingInput = {
@@ -442,7 +617,36 @@ export class Line extends Message {
   }
 
   static decode(buffer: Uint8Array, start = 0, end = buffer.length): Line {
-    return new this(decodeFields(buffer, this.decodeValue, start, end))
+    let functionId: Numeric = 0
+    let line: Numeric = 0
+    let column: Numeric = 0
+
+    let index = start
+    while (index < end) {
+      const tag = buffer[index++]
+      const valueStart = index
+      let value: Numeric = index < end ? buffer[index++] : 0
+      if (value >= 0b10000000) {
+        index = varintEnd(buffer, index, end)
+        value = decodeNumber(buffer, valueStart, index)
+      }
+      switch (tag) {
+        case LineField.functionId << 3 | kTypeVarInt:
+          functionId = value
+          break
+        case LineField.line << 3 | kTypeVarInt:
+          line = value
+          break
+        case LineField.column << 3 | kTypeVarInt:
+          column = value
+          break
+        default:
+          // An unknown field or an unusual encoding
+          return new this(decodeFields(buffer, this.decodeValue, start, end))
+      }
+    }
+
+    return new this({ functionId, line, column })
   }
 }
 
@@ -470,7 +674,7 @@ export class Location extends Message {
     this.id = data.id || 0
     this.mappingId = data.mappingId || 0
     this.address = data.address || 0
-    this.line = (data.line || []).map(Line.create)
+    this.line = data.line ? data.line.map(Line.create) : []
     this.isFolded = !!data.isFolded
   }
 
@@ -514,7 +718,50 @@ export class Location extends Message {
   }
 
   static decode(buffer: Uint8Array, start = 0, end = buffer.length): Location {
-    return new this(decodeFields(buffer, this.decodeValue, start, end))
+    let id: Numeric = 0
+    let mappingId: Numeric = 0
+    let address: Numeric = 0
+    let line: Array<Line> | undefined
+    let isFolded = false
+
+    let index = start
+    while (index < end) {
+      const tag = buffer[index++]
+      const valueStart = index
+      let value: Numeric = index < end ? buffer[index++] : 0
+      if (value >= 0b10000000) {
+        index = varintEnd(buffer, index, end)
+        value = decodeNumber(buffer, valueStart, index)
+      }
+      switch (tag) {
+        case LocationField.id << 3 | kTypeVarInt:
+          id = value
+          break
+        case LocationField.mappingId << 3 | kTypeVarInt:
+          mappingId = value
+          break
+        case LocationField.address << 3 | kTypeVarInt:
+          address = value
+          break
+        case LocationField.line << 3 | kTypeLengthDelim: {
+          const lineStart = index
+          index = Math.min(lineStart + Number(value), end)
+          line = push(Line.decode(buffer, lineStart, index), line)
+          break
+        }
+        case LocationField.isFolded << 3 | kTypeVarInt:
+          isFolded = !!value
+          break
+        default:
+          // An unknown field or an unusual encoding
+          return new this(decodeFields(buffer, this.decodeValue, start, end))
+      }
+    }
+
+    const location = new this({ id, mappingId, address, isFolded })
+    // Passing this to the constructor would copy it
+    if (line !== undefined) location.line = line
+    return location
   }
 }
 
@@ -586,7 +833,44 @@ export class Function extends Message {
   }
 
   static decode(buffer: Uint8Array, start = 0, end = buffer.length): Function {
-    return new this(decodeFields(buffer, this.decodeValue, start, end))
+    let id: Numeric = 0
+    let name: Numeric = 0
+    let systemName: Numeric = 0
+    let filename: Numeric = 0
+    let startLine: Numeric = 0
+
+    let index = start
+    while (index < end) {
+      const tag = buffer[index++]
+      const valueStart = index
+      let value: Numeric = index < end ? buffer[index++] : 0
+      if (value >= 0b10000000) {
+        index = varintEnd(buffer, index, end)
+        value = decodeNumber(buffer, valueStart, index)
+      }
+      switch (tag) {
+        case FunctionField.id << 3 | kTypeVarInt:
+          id = value
+          break
+        case FunctionField.name << 3 | kTypeVarInt:
+          name = value
+          break
+        case FunctionField.systemName << 3 | kTypeVarInt:
+          systemName = value
+          break
+        case FunctionField.filename << 3 | kTypeVarInt:
+          filename = value
+          break
+        case FunctionField.startLine << 3 | kTypeVarInt:
+          startLine = value
+          break
+        default:
+          // An unknown field or an unusual encoding
+          return new this(decodeFields(buffer, this.decodeValue, start, end))
+      }
+    }
+
+    return new this({ id, name, systemName, filename, startLine })
   }
 }
 
@@ -608,6 +892,18 @@ export type ProfileInput = {
   docUrl?: Numeric
 }
 
+/**
+ * The fields of a decoded profile. Its arrays already contain messages, and only
+ * the decoder references them, so the Profile constructor can keep them.
+ */
+class DecodedProfileInput {
+  sampleType?: Array<ValueType>
+  sample?: Array<Sample>
+  mapping?: Array<Mapping>
+  location?: Array<Location>
+  function?: Array<Function>
+}
+
 export class Profile extends Message {
   sampleType: Array<ValueType>
   sample: Array<Sample>
@@ -627,11 +923,19 @@ export class Profile extends Message {
 
   constructor(data: ProfileInput = {}) {
     super()
-    this.sampleType = (data.sampleType || []).map(ValueType.create)
-    this.sample = (data.sample || []).map(Sample.create)
-    this.mapping = (data.mapping || []).map(Mapping.create)
-    this.location = (data.location || []).map(Location.create)
-    this.function = (data.function || []).map(Function.create)
+    if (data instanceof DecodedProfileInput) {
+      this.sampleType = data.sampleType || []
+      this.sample = data.sample || []
+      this.mapping = data.mapping || []
+      this.location = data.location || []
+      this.function = data.function || []
+    } else {
+      this.sampleType = (data.sampleType || []).map(ValueType.create)
+      this.sample = (data.sample || []).map(Sample.create)
+      this.mapping = (data.mapping || []).map(Mapping.create)
+      this.location = (data.location || []).map(Location.create)
+      this.function = (data.function || []).map(Function.create)
+    }
     this.stringTable = data.stringTable || new StringTable()
     this.dropFrames = data.dropFrames || 0
     this.keepFrames = data.keepFrames || 0
@@ -805,6 +1109,6 @@ export class Profile extends Message {
    * fields and fields whose wire type differs from the declared one.
    */
   static decode(buffer: Uint8Array, start = 0, end = buffer.length): Profile {
-    return new this(decodeFields(buffer, this.decodeValue, start, end))
+    return new this(decodeFields<ProfileInput>(buffer, this.decodeValue, start, end, new DecodedProfileInput()))
   }
 }

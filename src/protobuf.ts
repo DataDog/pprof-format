@@ -25,8 +25,76 @@ export const toUtf8 = typeof Buffer === 'undefined'
 
 /* Private helpers. */
 
+// Returns the index after the varint at `start`, or `end` if it is cut off
+export function varintEnd(buffer: Uint8Array, start: number, end: number): number {
+  while (start < end && buffer[start++] >= 0b10000000);
+  return start
+}
+
+/** Decodes a varint of 5 or more bytes, or of any length in malformed input. */
 function decodeBigNumber(buffer: Uint8Array, start = 0): bigint {
-  if (start >= buffer.length) return BigInt(0)
+  // Bitwise operators support only 32 bits, so decode each half separately
+  let low32 = 0
+  let high32 = 0
+  let length = 0
+  let byte: number
+  do {
+    byte = buffer[start + length]
+    const bits = byte & 0b01111111
+    const shift = 7 * length
+    if (shift < 28) {
+      low32 |= bits << shift
+    } else if (shift === 28) {
+      // The fifth byte's low 4 bits are in one half and its high 3 in the other
+      low32 |= bits << 28
+      high32 = bits >>> 4
+    } else {
+      high32 |= bits << (shift - 32)
+    }
+    length++
+  } while (byte >= 0b10000000 && length < 10)
+
+  // The first 9 bytes hold 63 bits, so the tenth can hold only one
+  const exceeds64Bits = length === 10 && byte > 1
+  if (exceeds64Bits) return decodeOversizedNumber(buffer, start)
+
+  return toCachedBigUint64(low32, high32)
+}
+
+const bigintView = new DataView(new ArrayBuffer(8))
+
+function toBigUint64(low32: number, high32: number): bigint {
+  // Compiles to one inline allocation, unlike BigInt()
+  bigintView.setInt32(0, low32, true)
+  bigintView.setInt32(4, high32, true)
+  return bigintView.getBigUint64(0, true)
+}
+
+// Profiles repeat the same few 64-bit IDs, so reusing their bigints avoids most
+// allocations. Each slot holds the last bigint whose hash is the slot's index, and
+// its halves, which are faster to compare than bigints.
+const bigintCacheBits = 12
+const bigintCache = new Array<bigint>(2 ** bigintCacheBits).fill(0n)
+const bigintCacheLow32 = new Int32Array(bigintCache.length)
+const bigintCacheHigh32 = new Int32Array(bigintCache.length)
+
+function bigintCacheSlot(low32: number, high32: number): number {
+  // https://en.wikipedia.org/wiki/Hash_function#Fibonacci_hashing
+  return Math.imul(low32 ^ high32, 0x9e3779b1) >>> (32 - bigintCacheBits)
+}
+
+function toCachedBigUint64(low32: number, high32: number): bigint {
+  const slot = bigintCacheSlot(low32, high32)
+  if (bigintCacheLow32[slot] !== low32 || bigintCacheHigh32[slot] !== high32) {
+    bigintCacheLow32[slot] = low32
+    bigintCacheHigh32[slot] = high32
+    bigintCache[slot] = toBigUint64(low32, high32)
+  }
+  return bigintCache[slot]
+}
+
+// Decodes a malformed varint whose value exceeds 64 bits
+function decodeOversizedNumber(buffer: Uint8Array, start: number): bigint {
   // The low 4 bytes hold 28 bits and the rest at most 42, so both fit in a
   // Number exactly
   let lo = 0
@@ -44,7 +112,6 @@ function decodeBigNumber(buffer: Uint8Array, start = 0): bigint {
     }
     i++
   } while (byte >= 0b10000000)
-  if (hi < 2 ** 25) return BigInt(hi * 2 ** 28 + lo)
   return (BigInt(hi) << 28n) | BigInt(lo)
 }
 
@@ -110,22 +177,35 @@ export function decodeNumber(buffer: Uint8Array, start = 0, end = buffer.length)
   return decodeSmallNumber(buffer, start, end)
 }
 
-export function decodeNumbers(buffer: Uint8Array, from = 0, to = buffer.length): Array<Numeric> {
-  const values = []
-  let start = from
+// Slicing this allocates each result once at its final size, unlike growing one
+const decodedNumbers: Array<Numeric> = []
 
-  for (let i = from; i < to; i++) {
-    if ((buffer[i] & 0b10000000) === 0) {
-      if (i - start >= 4) {
-        values.push(decodeBigNumber(buffer, start))
-      } else {
-        values.push(decodeSmallNumber(buffer, start, i + 1))
-      }
-      start = i + 1
+export function decodeNumbers(buffer: Uint8Array, from = 0, to = buffer.length): Array<Numeric> {
+  // Ignore a varint cut off by the end of the range
+  while (to > from && buffer[to - 1] >= 0b10000000) to--
+
+  let count = 0
+  let index = from
+  while (index < to) {
+    const start = index
+    let value = 0
+    let shift = 0
+    for (; shift < 28; shift += 7) {
+      const byte = buffer[index++]
+      value |= (byte & 0b01111111) << shift
+      const isLastByte = (byte & 0b10000000) === 0
+      if (isLastByte) break
     }
+
+    const isBig = shift === 28
+    if (isBig) index = varintEnd(buffer, index, to)
+    decodedNumbers[count++] = isBig ? decodeBigNumber(buffer, start) : value
   }
 
-  return values
+  const numbers = decodedNumbers.slice(0, count)
+  // Keeping a rare long field would retain its memory forever
+  if (count > 2 ** 14) decodedNumbers.length = 0
+  return numbers
 }
 
 const twoTo63 = 2n ** 63n
@@ -500,7 +580,8 @@ export function encodeStringArrayField(buffer: Uint8Array, offset: number, field
 }
 
 export function decodeString(buffer: Uint8Array, start = 0, end = buffer.length): string {
-  return textDecoder.decode(buffer.subarray(start, end))
+  const isWhole = start === 0 && end === buffer.length
+  return textDecoder.decode(isWhole ? buffer : buffer.subarray(start, end))
 }
 
 export function measureMessageField(field: number, message: Message | undefined, context: EncodeContext): number {

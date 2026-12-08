@@ -54,9 +54,11 @@ function utf8Writer(buffer: Uint8Array): (value: string, offset: number) => void
 export class StringTable {
   strings = new Array<string>()
   #byteLengths = new Array<number>()
-  // The bytes of strings read from a profile, which re-encoding reproduces exactly
+  // The bytes of decoded strings that may not re-encode to the same bytes
   #decoded = new Array<Uint8Array | undefined>()
+  // Excludes strings decoded since the last dedup(), because only dedup() reads it
   #positions = new Map<string, number>()
+  #positionedCount = 0
   #encodedLength = 0
 
   /** @param tok - emptyTableToken omits the initial empty string. */
@@ -115,15 +117,28 @@ export class StringTable {
 
   dedup(value: string): number {
     if (typeof value !== 'string') throw new TypeError('StringTable.dedup expects a string')
+    this.#addDecodedPositions()
     let position = this.#positions.get(value)
     if (position === undefined) {
       position = this.#add(value, utf8ByteLength(value))
+      this.#positions.set(value, position)
+      this.#positionedCount++
     }
     return position
   }
 
+  #addDecodedPositions() {
+    while (this.#positionedCount < this.#byteLengths.length) {
+      const position = this.#positionedCount++
+      this.#positions.set(this.strings[position], position)
+    }
+  }
+
   _decodeString(buffer: Uint8Array) {
-    const position = this.#add(decodeString(buffer), buffer.length)
+    const value = decodeString(buffer)
+    const position = this.#add(value, buffer.length)
+    // Invalid UTF-8 decodes to U+FFFD, and valid UTF-8 re-encodes to the same bytes
+    if (!value.includes('\uFFFD')) return
     this.#decoded[position] = buffer.length <= 64 || typeof Buffer === 'undefined'
       ? new Uint8Array(buffer)
       : Buffer.from(buffer)
@@ -131,7 +146,6 @@ export class StringTable {
 
   #add(value: string, byteLength: number): number {
     const position = this.strings.push(value) - 1
-    this.#positions.set(value, position)
     this.#byteLengths.push(byteLength)
     this.#encodedLength += varintLength(byteLength) + byteLength
     return position

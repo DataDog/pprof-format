@@ -407,6 +407,104 @@ test('decoding a byte range', async (t) => {
   })
 })
 
+test('decoding a sample of a profile', async (t) => {
+  const unknownField = '3801'
+  const cases: Array<[string, string]> = [
+    ['packed fields', '0a020102' + '12020304' + '1a020805'],
+    ['unpacked fields', '0801' + '0802' + '1003' + '1004' + '1a020805'],
+    ['an unknown field', unknownField + '0a020102' + '12020304' + '1a020805'],
+    ['a label with an unknown field', '0a020102' + '12020304' + `1a04${unknownField}0805`],
+    ['a repeated packed field', '0a0101' + '0a0102' + '12020304' + '1a020805']
+  ]
+  for (const [name, encoded] of cases) {
+    await t.test(name, () => {
+      const buffer = hexToBuf(`12${hexVarInt(encoded.length / 2)}${encoded}`)
+
+      const [sample] = Profile.decode(buffer).sample
+
+      assert.deepStrictEqual(sample, new Sample({ locationId: [1, 2], value: [3, 4], label: [{ key: 5 }] }))
+    })
+  }
+})
+
+test('decoding locations and functions of a profile', async (t) => {
+  const unknownField = '7801'
+  const location = new Location({ id: 1, mappingId: 2, address: 3, line: [{ functionId: 4, line: 5 }], isFolded: true })
+  const locationFields = '0801' + '1002' + '1803' + '2801'
+  const locationCases: Array<[string, string]> = [
+    ['a location', locationFields + '2204' + '08041005'],
+    ['a location with an unknown field', unknownField + locationFields + '2204' + '08041005'],
+    ['a line with an unknown field', locationFields + '2206' + unknownField + '08041005'],
+    ['a line of 128 bytes', locationFields + '228001' + '08041005'.repeat(32)]
+  ]
+  for (const [name, encoded] of locationCases) {
+    await t.test(name, () => {
+      const buffer = hexToBuf(`22${hexVarInt(encoded.length / 2)}${encoded}`)
+
+      const decoded = Profile.decode(buffer)
+
+      assert.deepStrictEqual(decoded.location, [location])
+    })
+  }
+
+  const func = new Function({ id: 1, name: 2, systemName: 3, filename: 4, startLine: 300 })
+  const functionFields = '0801' + '1002' + '1803' + '2004' + '28ac02'
+  const functionCases: Array<[string, string]> = [
+    ['a function', functionFields],
+    ['a function with an unknown field', unknownField + functionFields]
+  ]
+  for (const [name, encoded] of functionCases) {
+    await t.test(name, () => {
+      const buffer = hexToBuf(`2a${hexVarInt(encoded.length / 2)}${encoded}`)
+
+      const decoded = Profile.decode(buffer)
+
+      assert.deepStrictEqual(decoded.function, [func])
+    })
+  }
+})
+
+test('decoding samples whose stacks end with the same bytes', async (t) => {
+  const cases: Array<[string, Array<number | bigint>[]]> = [
+    ['shared callers', [[1, 2, 3, 4, 5, 6, 7, 8], [9, 4, 5, 6, 7, 8], [10, 11, 9, 4, 5, 6, 7, 8]]],
+    ['identical stacks', [[300, 2, 3], [300, 2, 3]]],
+    // 133 and 134 are encoded as 8501 and 8601
+    ['IDs that differ in their first byte', [[133, 2], [134, 2], [1, 2], [133, 2]]],
+    ['shared big IDs', [[1, 2n ** 63n, 2n ** 40n], [2n ** 63n, 2n ** 40n], [3, 2n ** 40n]]],
+    ['an empty stack', [[1, 2], [], [1, 2]]],
+    ['a long stack', [[1, 2], Array.from({ length: 20_000 }, (_, i) => i + 1), [1, 2]]]
+  ]
+  for (const [name, stacks] of cases) {
+    await t.test(name, () => {
+      const buffer = new Profile({ sample: stacks.map(locationId => ({ locationId })) }).encode()
+
+      const decoded = Profile.decode(buffer)
+
+      assert.deepStrictEqual(decoded.sample.map(sample => sample.locationId), stacks)
+    })
+  }
+
+  await t.test('decoded after a range that extends past the buffer', () => {
+    const declaring4Ids = hexToBuf('1206' + '0a0401')
+    const outOfRange = Profile.decode(declaring4Ids, 0, 8)
+
+    const decoded = Profile.decode(hexToBuf('1205' + '0a03010000'))
+
+    assert.deepStrictEqual(outOfRange.sample[0].locationId, [1, 0, 0, 0])
+    assert.deepStrictEqual(decoded.sample[0].locationId, [1, 0, 0])
+  })
+
+  await t.test('decoded again after mutations', () => {
+    const buffer = hexToBuf('1205' + '0a03010203')
+    Profile.decode(buffer).sample[0].locationId.fill(9)
+    buffer[5] = 7
+
+    const decoded = Profile.decode(buffer)
+
+    assert.deepStrictEqual(decoded.sample[0].locationId, [1, 7, 3])
+  })
+})
+
 function encodeStringTable(strings: StringTable) {
   return strings.strings.map(s => {
     const buf = new TextEncoder().encode(s)
@@ -487,6 +585,15 @@ test('StringTable', async (t) => {
     const raw = hexToBuf('3200' + '3203' + '61ff62')
     const decoded = Profile.decode(raw).stringTable
     assert.strictEqual(bufToHex(decoded.encode()), bufToHex(raw))
+  })
+
+  await t.test('dedup finds decoded strings', () => {
+    const { stringTable } = Profile.decode(hexToBuf('3200' + '320161' + '320162'))
+
+    const positions = ['b', 'c', 'a', 'c'].map(value => stringTable.dedup(value))
+
+    assert.deepStrictEqual(positions, [2, 3, 1, 3])
+    assert.deepStrictEqual(stringTable.strings, ['', 'a', 'b', 'c'])
   })
 
   await t.test('owns decoded string bytes after the input changes', () => {
