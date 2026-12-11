@@ -61,36 +61,37 @@ function decodeBigNumber(buffer: Uint8Array, start = 0): bigint {
   return toCachedBigUint64(low32, high32)
 }
 
-const bigintView = new DataView(new ArrayBuffer(8))
-
-function toBigUint64(low32: number, high32: number): bigint {
-  // Compiles to one inline allocation, unlike BigInt()
-  bigintView.setInt32(0, low32, true)
-  bigintView.setInt32(4, high32, true)
-  return bigintView.getBigUint64(0, true)
-}
-
 // Profiles repeat the same few 64-bit IDs, so reusing their bigints avoids most
 // allocations. Each slot holds the last bigint whose hash is the slot's index, and
 // its halves, which are faster to compare than bigints.
 const bigintCacheBits = 12
-const bigintCache = new Array<bigint>(2 ** bigintCacheBits).fill(0n)
-const bigintCacheLow32 = new Int32Array(bigintCache.length)
-const bigintCacheHigh32 = new Int32Array(bigintCache.length)
+let toCachedBigUint64 = initializeBigintCache
 
 function bigintCacheSlot(low32: number, high32: number): number {
   // https://en.wikipedia.org/wiki/Hash_function#Fibonacci_hashing
   return Math.imul(low32 ^ high32, 0x9e3779b1) >>> (32 - bigintCacheBits)
 }
 
-function toCachedBigUint64(low32: number, high32: number): bigint {
-  const slot = bigintCacheSlot(low32, high32)
-  if (bigintCacheLow32[slot] !== low32 || bigintCacheHigh32[slot] !== high32) {
-    bigintCacheLow32[slot] = low32
-    bigintCacheHigh32[slot] = high32
-    bigintCache[slot] = toBigUint64(low32, high32)
+function initializeBigintCache(low32: number, high32: number): bigint {
+  const bigintView = new DataView(new ArrayBuffer(8))
+  const bigintCache = new Array<bigint>(2 ** bigintCacheBits).fill(0n)
+  const bigintCacheLow32 = new Int32Array(bigintCache.length)
+  const bigintCacheHigh32 = new Int32Array(bigintCache.length)
+
+  toCachedBigUint64 = function cachedBigUint64(low32: number, high32: number): bigint {
+    const slot = bigintCacheSlot(low32, high32)
+    if (bigintCacheLow32[slot] !== low32 || bigintCacheHigh32[slot] !== high32) {
+      // getBigUint64 compiles to one inline allocation
+      bigintView.setInt32(0, low32, true)
+      bigintView.setInt32(4, high32, true)
+      bigintCache[slot] = bigintView.getBigUint64(0, true)
+      bigintCacheLow32[slot] = low32
+      bigintCacheHigh32[slot] = high32
+    }
+    return bigintCache[slot]
   }
-  return bigintCache[slot]
+
+  return toCachedBigUint64(low32, high32)
 }
 
 // Decodes a malformed varint whose value exceeds 64 bits

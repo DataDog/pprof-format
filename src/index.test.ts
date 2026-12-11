@@ -407,6 +407,22 @@ test('decoding a byte range', async (t) => {
   })
 })
 
+test('normalizes plain message inputs from a profile subclass decoder', () => {
+  class CustomProfile extends Profile {
+    static override decodeValue: typeof Profile.decodeValue = (data, field, ...args) => {
+      super.decodeValue(data, field, ...args)
+      if (field === 2) {
+        data.sample = [{ locationId: [2] }]
+      }
+    }
+  }
+
+  const buffer = new Profile({ sample: [{ locationId: [1] }] }).encode()
+  const decoded = CustomProfile.decode(buffer)
+  assert.ok(decoded instanceof CustomProfile)
+  assert.deepStrictEqual(Profile.decode(decoded.encode()).sample, [new Sample({ locationId: [2] })])
+})
+
 test('decoding a sample of a profile', async (t) => {
   const unknownField = '3801'
   const cases: Array<[string, string]> = [
@@ -425,6 +441,53 @@ test('decoding a sample of a profile', async (t) => {
       assert.deepStrictEqual(sample, new Sample({ locationId: [1, 2], value: [3, 4], label: [{ key: 5 }] }))
     })
   }
+})
+
+test('decodes mixed packed and unpacked sample numbers in order', () => {
+  const locations = '0801' + '0a020203' + '088080808001'
+  const values = '1000' + '120104' + '108080808001'
+  const sample = Sample.decode(hexToBuf(locations + values))
+
+  assert.deepStrictEqual(sample.locationId, [1, 2, 3, 2n ** 28n])
+  assert.deepStrictEqual(sample.value, [0, 4, 2n ** 28n])
+})
+
+test('ignores incomplete unpacked sample numbers at the end of a range', () => {
+  const preceding = '0805' + '1007'
+  for (const tag of ['08', '10']) {
+    for (const tail of [tag, tag + '80']) {
+      const buffer = hexToBuf(preceding + tail + '01')
+      const sample = Sample.decode(buffer, 0, buffer.length - 1)
+
+      assert.deepStrictEqual(sample.locationId, [5])
+      assert.deepStrictEqual(sample.value, [7])
+    }
+  }
+})
+
+test('decodes an unpacked field whose range extends past the input', () => {
+  const buffer = hexToBuf('080510')
+  const sample = Sample.decode(buffer, 0, buffer.length + 1)
+
+  assert.deepStrictEqual(sample.locationId, [5])
+  assert.deepStrictEqual(sample.value, [0])
+  assert.deepStrictEqual(Sample.decode(hexToBuf('08'), 0, 2).locationId, [0])
+})
+
+test('decodes large sample values after reusing a cache entry', () => {
+  const first = 2n ** 32n + 2n
+  const second = 2n ** 33n + 1n
+  const values = [first, first, second, first]
+  const sample = new Sample({ value: values })
+
+  assert.deepStrictEqual(Sample.decode(sample.encode()).value, values)
+})
+
+test('ignores a packed location ID cut off by the end of the range', () => {
+  const buffer = hexToBuf('0a03018001')
+
+  assert.deepStrictEqual(Sample.decode(buffer, 0, 4).locationId, [1])
+  assert.deepStrictEqual(Sample.decode(buffer).locationId, [1, 128])
 })
 
 test('decoding locations and functions of a profile', async (t) => {
