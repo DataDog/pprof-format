@@ -221,6 +221,10 @@ export class Label extends Message {
   }
 
   static decode(buffer: Uint8Array, start = 0, end = buffer.length): Label {
+    if (this !== Label) {
+      return new this(decodeFields(buffer, this.decodeValue, start, end))
+    }
+
     let key: Numeric = 0
     let str: Numeric = 0
     let num: Numeric = 0
@@ -310,6 +314,10 @@ export class Sample extends Message {
   }
 
   static decode(buffer: Uint8Array, start = 0, end = buffer.length): Sample {
+    if (this !== Sample) {
+      return new this(decodeFields(buffer, this.decodeValue, start, end))
+    }
+
     let locationId: Array<Numeric> | undefined
     let values: Array<Numeric> | undefined
     let label: Array<Label> | undefined
@@ -334,12 +342,19 @@ export class Sample extends Message {
         case SampleField.locationId << 3 | kTypeLengthDelim:
           locationId = pushAll(decodeStack(buffer, valueStart, index), locationId)
           break
-        case SampleField.locationId << 3 | kTypeVarInt:
-          locationId = pushAll(decodeNumbers(buffer, valueStart, index), locationId)
-          break
         case SampleField.value << 3 | kTypeLengthDelim:
-        case SampleField.value << 3 | kTypeVarInt:
           values = pushAll(decodeNumbers(buffer, valueStart, index), values)
+          break
+        case SampleField.locationId << 3 | kTypeVarInt:
+        case SampleField.value << 3 | kTypeVarInt:
+          // Ignore a varint cut off by the end of the sample
+          if (index > valueStart && (buffer[index - 1] & 0b10000000) === 0) {
+            if (tag === (SampleField.locationId << 3 | kTypeVarInt)) {
+              locationId = push(value ?? 0, locationId)
+            } else {
+              values = push(value ?? 0, values)
+            }
+          }
           break
         case SampleField.label << 3 | kTypeLengthDelim:
           label = push(Label.decode(buffer, valueStart, index), label)
@@ -352,7 +367,9 @@ export class Sample extends Message {
 
     const sample = new this({ locationId, value: values })
     // Passing this to the constructor would copy it
-    if (label !== undefined) sample.label = label
+    if (label !== undefined) {
+      sample.label = label
+    }
     return sample
   }
 }
@@ -382,75 +399,86 @@ function viewOf(buffer: Uint8Array): DataView {
  *                    ^^^^^^^^                 ^^^^^
  */
 const lastStackCapacity = 2 ** 14
-// A copy, because the caller may reuse its buffer
-const lastStackBytes = new Uint8Array(lastStackCapacity)
-const lastStackView = new DataView(lastStackBytes.buffer)
-const lastStackIds = Array.from<Numeric>({ length: lastStackCapacity }).fill(0)
-// Maps the index of an ID's first byte to the index of the ID. The last element is
-// for the end of the stack.
-const lastStackIdIndices = new Uint16Array(lastStackCapacity + 1).fill(lastStackCapacity)
-// The index of the stack's first byte
-let lastStackStart = lastStackCapacity
+let decodeCachedStack = initializeStackDecoder
 
 /** Decodes packed location IDs, like decodeNumbers(). */
 function decodeStack(buffer: Uint8Array, start: number, end: number): Array<Numeric> {
   const fitsLastStack = end <= buffer.length && end - start <= lastStackCapacity
-  if (!fitsLastStack) return decodeNumbers(buffer, start, end)
-
-  // Ignore an ID cut off by the end of the range
-  while (end > start && buffer[end - 1] >= 0b10000000) end--
-
-  // Added to a byte's index in the buffer, gives its index in lastStackBytes
-  const shift = lastStackCapacity - end
-  const sharedStart = findSharedIds(buffer, start, end)
-  let idIndex = lastStackIdIndices[sharedStart + shift]
-
-  // Leaves no last stack if decoding an ID throws
-  lastStackStart = lastStackCapacity
-
-  // Goes backward, because only the index of the last ID to decode is known
-  let idEnd = sharedStart
-  while (idEnd > start) {
-    let idStart = idEnd - 1
-    lastStackBytes[idStart + shift] = buffer[idStart]
-    while (idStart > start && buffer[idStart - 1] >= 0b10000000) {
-      idStart--
-      lastStackBytes[idStart + shift] = buffer[idStart]
-    }
-
-    idIndex--
-    lastStackIds[idIndex] = decodeNumber(buffer, idStart, idEnd)
-    lastStackIdIndices[idStart + shift] = idIndex
-    idEnd = idStart
+  if (!fitsLastStack) {
+    return decodeNumbers(buffer, start, end)
   }
-  lastStackStart = start + shift
-
-  return lastStackIds.slice(idIndex)
+  return decodeCachedStack(buffer, start, end)
 }
 
-/**
- * Returns where the IDs that the stack and the last one both end with start, or
- * `end` if they share none. Excludes the first of those IDs.
- */
-function findSharedIds(buffer: Uint8Array, start: number, end: number): number {
-  const shift = lastStackCapacity - end
-  const minStart = Math.max(start, lastStackStart - shift)
-  let sharedStart = end
+function initializeStackDecoder(buffer: Uint8Array, start: number, end: number): Array<Numeric> {
+  // A copy, because the caller may reuse its buffer
+  const lastStackBytes = new Uint8Array(lastStackCapacity)
+  const lastStackView = new DataView(lastStackBytes.buffer)
+  const lastStackIds = Array.from<Numeric>({ length: lastStackCapacity }).fill(0)
+  // Maps the index of an ID's first byte to the index of the ID. The last element is
+  // for the end of the stack.
+  const lastStackIdIndices = new Uint16Array(lastStackCapacity + 1).fill(lastStackCapacity)
+  // The index of the stack's first byte
+  let lastStackStart = lastStackCapacity
 
-  const view = viewOf(buffer)
-  // Comparing four bytes at a time first is faster
-  while (
-    sharedStart - 4 >= minStart &&
-    view.getInt32(sharedStart - 4, true) === lastStackView.getInt32(sharedStart - 4 + shift, true)
-  ) {
-    sharedStart -= 4
-  }
-  while (sharedStart > minStart && buffer[sharedStart - 1] === lastStackBytes[sharedStart - 1 + shift]) {
-    sharedStart--
+  /**
+   * Returns where the IDs that the stack and the last one both end with start, or
+   * `end` if they share none. Excludes the first of those IDs.
+   */
+  function findSharedIds(buffer: Uint8Array, start: number, end: number): number {
+    const shift = lastStackCapacity - end
+    const minStart = Math.max(start, lastStackStart - shift)
+    let sharedStart = end
+
+    const view = viewOf(buffer)
+    // Comparing four bytes at a time first is faster
+    while (
+      sharedStart - 4 >= minStart &&
+      view.getInt32(sharedStart - 4, true) === lastStackView.getInt32(sharedStart - 4 + shift, true)
+    ) {
+      sharedStart -= 4
+    }
+    while (sharedStart > minStart && buffer[sharedStart - 1] === lastStackBytes[sharedStart - 1 + shift]) {
+      sharedStart--
+    }
+
+    // The first shared byte may be in the middle of an ID whose first bytes differ
+    return varintEnd(buffer, sharedStart, end)
   }
 
-  // The first shared byte may be in the middle of an ID whose first bytes differ
-  return varintEnd(buffer, sharedStart, end)
+  decodeCachedStack = function decodeWithCache(buffer: Uint8Array, start: number, end: number): Array<Numeric> {
+    // Ignore an ID cut off by the end of the range
+    while (end > start && buffer[end - 1] >= 0b10000000) end--
+
+    // Added to a byte's index in the buffer, gives its index in lastStackBytes
+    const shift = lastStackCapacity - end
+    const sharedStart = findSharedIds(buffer, start, end)
+    let idIndex = lastStackIdIndices[sharedStart + shift]
+
+    // Leaves no last stack if decoding an ID throws
+    lastStackStart = lastStackCapacity
+
+    // Goes backward, because only the index of the last ID to decode is known
+    let idEnd = sharedStart
+    while (idEnd > start) {
+      let idStart = idEnd - 1
+      lastStackBytes[idStart + shift] = buffer[idStart]
+      while (idStart > start && buffer[idStart - 1] >= 0b10000000) {
+        idStart--
+        lastStackBytes[idStart + shift] = buffer[idStart]
+      }
+
+      idIndex--
+      lastStackIds[idIndex] = decodeNumber(buffer, idStart, idEnd)
+      lastStackIdIndices[idStart + shift] = idIndex
+      idEnd = idStart
+    }
+    lastStackStart = start + shift
+
+    return lastStackIds.slice(idIndex)
+  }
+
+  return decodeCachedStack(buffer, start, end)
 }
 
 export type MappingInput = {
@@ -617,6 +645,10 @@ export class Line extends Message {
   }
 
   static decode(buffer: Uint8Array, start = 0, end = buffer.length): Line {
+    if (this !== Line) {
+      return new this(decodeFields(buffer, this.decodeValue, start, end))
+    }
+
     let functionId: Numeric = 0
     let line: Numeric = 0
     let column: Numeric = 0
@@ -718,6 +750,10 @@ export class Location extends Message {
   }
 
   static decode(buffer: Uint8Array, start = 0, end = buffer.length): Location {
+    if (this !== Location) {
+      return new this(decodeFields(buffer, this.decodeValue, start, end))
+    }
+
     let id: Numeric = 0
     let mappingId: Numeric = 0
     let address: Numeric = 0
@@ -760,7 +796,9 @@ export class Location extends Message {
 
     const location = new this({ id, mappingId, address, isFolded })
     // Passing this to the constructor would copy it
-    if (line !== undefined) location.line = line
+    if (line !== undefined) {
+      location.line = line
+    }
     return location
   }
 }
@@ -833,6 +871,10 @@ export class Function extends Message {
   }
 
   static decode(buffer: Uint8Array, start = 0, end = buffer.length): Function {
+    if (this !== Function) {
+      return new this(decodeFields(buffer, this.decodeValue, start, end))
+    }
+
     let id: Numeric = 0
     let name: Numeric = 0
     let systemName: Numeric = 0
@@ -1109,6 +1151,7 @@ export class Profile extends Message {
    * fields and fields whose wire type differs from the declared one.
    */
   static decode(buffer: Uint8Array, start = 0, end = buffer.length): Profile {
-    return new this(decodeFields<ProfileInput>(buffer, this.decodeValue, start, end, new DecodedProfileInput()))
+    const into = this === Profile ? new DecodedProfileInput() : undefined
+    return new this(decodeFields<ProfileInput>(buffer, this.decodeValue, start, end, into))
   }
 }
