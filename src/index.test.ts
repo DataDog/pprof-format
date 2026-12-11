@@ -30,7 +30,6 @@ import {
   StringTable,
   emptyTableToken
 } from './index.js'
-import type { LocationInput, SampleInput } from './index.js'
 
 type Data = {
   [key: string]: any
@@ -406,71 +405,6 @@ test('decoding a byte range', async (t) => {
 
     assert.deepStrictEqual({ ...decoded.line[0] }, { ...new Line({ functionId: 123 }) })
   })
-})
-
-test('decoding calls each subclass field decoder', () => {
-  class CustomLabel extends Label {
-    static override decodeValue: typeof Label.decodeValue = (data, ...args) => {
-      super.decodeValue(data, ...args)
-      data.key = 2
-    }
-  }
-
-  class CustomSample extends Sample {
-    static override decodeValue: typeof Sample.decodeValue = (data, ...args) => {
-      super.decodeValue(data, ...args)
-      data.locationId = [2]
-    }
-  }
-
-  class CustomLine extends Line {
-    static override decodeValue: typeof Line.decodeValue = (data, ...args) => {
-      super.decodeValue(data, ...args)
-      data.functionId = 2
-    }
-  }
-
-  class CustomLocation extends Location {
-    static override decodeValue: typeof Location.decodeValue = (data, ...args) => {
-      super.decodeValue(data, ...args)
-      data.id = 2
-    }
-  }
-
-  class CustomFunction extends Function {
-    static override decodeValue: typeof Function.decodeValue = (data, ...args) => {
-      super.decodeValue(data, ...args)
-      data.id = 2
-    }
-  }
-
-  const buffer = hexToBuf('0801')
-  assert.strictEqual(CustomLabel.decode(buffer).key, 2)
-  assert.deepStrictEqual(CustomSample.decode(buffer).locationId, [2])
-  assert.strictEqual(CustomLine.decode(buffer).functionId, 2)
-  assert.strictEqual(CustomLocation.decode(buffer).id, 2)
-  assert.strictEqual(CustomFunction.decode(buffer).id, 2)
-})
-
-test('subclass constructors receive decoded labels and lines', () => {
-  class FrozenSample extends Sample {
-    constructor(data: SampleInput) {
-      super(data)
-      Object.freeze(this)
-    }
-  }
-
-  class FrozenLocation extends Location {
-    constructor(data: LocationInput) {
-      super(data)
-      Object.freeze(this)
-    }
-  }
-
-  const sample = FrozenSample.decode(hexToBuf('1a020801'))
-  const location = FrozenLocation.decode(hexToBuf('22020801'))
-  assert.deepStrictEqual(sample.label, [new Label({ key: 1 })])
-  assert.deepStrictEqual(location.line, [new Line({ functionId: 1 })])
 })
 
 test('normalizes plain message inputs from a profile subclass decoder', () => {

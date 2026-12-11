@@ -221,10 +221,6 @@ export class Label extends Message {
   }
 
   static decode(buffer: Uint8Array, start = 0, end = buffer.length): Label {
-    if (this !== Label) {
-      return new this(decodeFields(buffer, this.decodeValue, start, end))
-    }
-
     let key: Numeric = 0
     let str: Numeric = 0
     let num: Numeric = 0
@@ -314,10 +310,6 @@ export class Sample extends Message {
   }
 
   static decode(buffer: Uint8Array, start = 0, end = buffer.length): Sample {
-    if (this !== Sample) {
-      return new this(decodeFields(buffer, this.decodeValue, start, end))
-    }
-
     let locationId: Array<Numeric> | undefined
     let values: Array<Numeric> | undefined
     let label: Array<Label> | undefined
@@ -645,10 +637,6 @@ export class Line extends Message {
   }
 
   static decode(buffer: Uint8Array, start = 0, end = buffer.length): Line {
-    if (this !== Line) {
-      return new this(decodeFields(buffer, this.decodeValue, start, end))
-    }
-
     let functionId: Numeric = 0
     let line: Numeric = 0
     let column: Numeric = 0
@@ -750,10 +738,6 @@ export class Location extends Message {
   }
 
   static decode(buffer: Uint8Array, start = 0, end = buffer.length): Location {
-    if (this !== Location) {
-      return new this(decodeFields(buffer, this.decodeValue, start, end))
-    }
-
     let id: Numeric = 0
     let mappingId: Numeric = 0
     let address: Numeric = 0
@@ -796,9 +780,7 @@ export class Location extends Message {
 
     const location = new this({ id, mappingId, address, isFolded })
     // Passing this to the constructor would copy it
-    if (line !== undefined) {
-      location.line = line
-    }
+    if (line !== undefined) location.line = line
     return location
   }
 }
@@ -871,10 +853,6 @@ export class Function extends Message {
   }
 
   static decode(buffer: Uint8Array, start = 0, end = buffer.length): Function {
-    if (this !== Function) {
-      return new this(decodeFields(buffer, this.decodeValue, start, end))
-    }
-
     let id: Numeric = 0
     let name: Numeric = 0
     let systemName: Numeric = 0
