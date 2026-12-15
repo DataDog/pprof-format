@@ -70,13 +70,18 @@ function toBigUint64(low32: number, high32: number): bigint {
   return bigintView.getBigUint64(0, true)
 }
 
+const bigintCacheBits = 12
+
 // Profiles repeat the same few 64-bit IDs, so reusing their bigints avoids most
 // allocations. Each slot holds the last bigint whose hash is the slot's index, and
 // its halves, which are faster to compare than bigints.
-const bigintCacheBits = 12
-const bigintCache = new Array<bigint>(2 ** bigintCacheBits).fill(0n)
-const bigintCacheLow32 = new Int32Array(bigintCache.length)
-const bigintCacheHigh32 = new Int32Array(bigintCache.length)
+class BigintCache {
+  bigints = new Array<bigint>(2 ** bigintCacheBits).fill(0n)
+  low32s = new Int32Array(this.bigints.length)
+  high32s = new Int32Array(this.bigints.length)
+}
+// Allocated on first use, so a program that only encodes never allocates it
+let bigintCache: BigintCache | undefined
 
 function bigintCacheSlot(low32: number, high32: number): number {
   // https://en.wikipedia.org/wiki/Hash_function#Fibonacci_hashing
@@ -84,13 +89,14 @@ function bigintCacheSlot(low32: number, high32: number): number {
 }
 
 function toCachedBigUint64(low32: number, high32: number): bigint {
+  const { bigints, low32s, high32s } = bigintCache ??= new BigintCache()
   const slot = bigintCacheSlot(low32, high32)
-  if (bigintCacheLow32[slot] !== low32 || bigintCacheHigh32[slot] !== high32) {
-    bigintCacheLow32[slot] = low32
-    bigintCacheHigh32[slot] = high32
-    bigintCache[slot] = toBigUint64(low32, high32)
+  if (low32s[slot] !== low32 || high32s[slot] !== high32) {
+    low32s[slot] = low32
+    high32s[slot] = high32
+    bigints[slot] = toBigUint64(low32, high32)
   }
-  return bigintCache[slot]
+  return bigints[slot]
 }
 
 // Decodes a malformed varint whose value exceeds 64 bits
