@@ -704,26 +704,6 @@ export class ProfilesDictionary extends Message {
     return offset
   }
 
-  /** Like _encodeToBuffer(), but yields between tables. */
-  async _encodeToBufferAsync(buffer: Uint8Array, offset: number, context: EncodeContext): Promise<number> {
-    offset = encodeMessageArrayField(buffer, offset, ProfilesDictionaryField.mappingTable, this.mappingTable, context)
-    await yieldToEventLoop()
-
-    offset = encodeMessageArrayField(buffer, offset, ProfilesDictionaryField.locationTable, this.locationTable, context)
-    await yieldToEventLoop()
-
-    offset = encodeMessageArrayField(buffer, offset, ProfilesDictionaryField.functionTable, this.functionTable, context)
-    offset = encodeMessageArrayField(buffer, offset, ProfilesDictionaryField.linkTable, this.linkTable, context)
-    await yieldToEventLoop()
-
-    offset = this.stringTable._encodeToBuffer(buffer, offset, ProfilesDictionaryField.stringTable)
-    await yieldToEventLoop()
-
-    offset = encodeMessageArrayField(buffer, offset, ProfilesDictionaryField.attributeTable, this.attributeTable, context)
-    offset = encodeMessageArrayField(buffer, offset, ProfilesDictionaryField.stackTable, this.stackTable, context)
-    return offset
-  }
-
   static decodeValue(data: ProfilesDictionaryInput, field: number, buffer: Uint8Array, start = 0, end = buffer.length, wireType?: number) {
     switch (field) {
       case ProfilesDictionaryField.mappingTable:
@@ -762,6 +742,31 @@ export class ProfilesDictionary extends Message {
   static decode(buffer: Uint8Array, start = 0, end = buffer.length): ProfilesDictionary {
     return new this(this.decodeInput(buffer, start, end))
   }
+}
+
+/** Yields between tables when encoding a dictionary inside ProfilesData. */
+async function encodeProfilesDictionaryToBufferAsync(
+  dictionary: ProfilesDictionary,
+  buffer: Uint8Array,
+  offset: number,
+  context: EncodeContext,
+): Promise<number> {
+  offset = encodeMessageArrayField(buffer, offset, ProfilesDictionaryField.mappingTable, dictionary.mappingTable, context)
+  await yieldToEventLoop()
+
+  offset = encodeMessageArrayField(buffer, offset, ProfilesDictionaryField.locationTable, dictionary.locationTable, context)
+  await yieldToEventLoop()
+
+  offset = encodeMessageArrayField(buffer, offset, ProfilesDictionaryField.functionTable, dictionary.functionTable, context)
+  offset = encodeMessageArrayField(buffer, offset, ProfilesDictionaryField.linkTable, dictionary.linkTable, context)
+  await yieldToEventLoop()
+
+  offset = dictionary.stringTable._encodeToBuffer(buffer, offset, ProfilesDictionaryField.stringTable)
+  await yieldToEventLoop()
+
+  offset = encodeMessageArrayField(buffer, offset, ProfilesDictionaryField.attributeTable, dictionary.attributeTable, context)
+  offset = encodeMessageArrayField(buffer, offset, ProfilesDictionaryField.stackTable, dictionary.stackTable, context)
+  return offset
 }
 
 const enum ProfilesDataField {
@@ -803,7 +808,7 @@ export class ProfilesData extends Message {
   }
 
   /** Like _encodeToBuffer(), but yields between phases. */
-  async _encodeToBufferAsync(buffer: Uint8Array, offset: number, context: EncodeContext): Promise<number> {
+  async #encodeToBufferAsync(buffer: Uint8Array, offset: number, context: EncodeContext): Promise<number> {
     const dictionary = this.dictionary
 
     offset = encodeMessageArrayField(buffer, offset, ProfilesDataField.resourceProfiles, this.resourceProfiles, context)
@@ -812,7 +817,7 @@ export class ProfilesData extends Message {
 
     // Read the dictionary's recorded length in the same order as encode() does
     offset = encodeMessageFieldHeader(buffer, offset, ProfilesDataField.dictionary, context)
-    return dictionary._encodeToBufferAsync(buffer, offset, context)
+    return encodeProfilesDictionaryToBufferAsync(dictionary, buffer, offset, context)
   }
 
   /** Like encode(), but yields between phases. Do not mutate until it settles. */
@@ -820,7 +825,7 @@ export class ProfilesData extends Message {
     const context = newEncodeContext()
     const length = this._measure(context)
     buffer = prepareBuffer(buffer, length)
-    verifyEncodedLength(await this._encodeToBufferAsync(buffer, 0, context), length)
+    verifyEncodedLength(await this.#encodeToBufferAsync(buffer, 0, context), length)
     return buffer
   }
 

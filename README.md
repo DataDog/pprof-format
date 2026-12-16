@@ -111,6 +111,10 @@ const copied = Profile.decode(profile.encode())
 console.log(copied)
 ```
 
+Use `profile.encode()` or `profile.encodeAsync()` to serialize the profile.
+Both methods accept a `Uint8Array` as the destination. The phase writers
+previously exposed on `Profile` are private.
+
 ## OpenTelemetry profiles
 
 The `pprof-format/otel` entry point encodes and decodes the OpenTelemetry
@@ -123,6 +127,10 @@ refer to functions, locations, stacks, strings and other entries by index into
 a dictionary shared by all profiles of a request. Each dictionary table starts
 with the zero value of its type at index 0, which means "not set"; tables that
 aren't given default to just that entry.
+
+Call `request.encodeAsync()` or `profilesData.encodeAsync()` to yield between
+encoding phases. Call `dictionary.encode()` to encode a standalone
+dictionary. The async phase writers are internal.
 
 ```js
 import {

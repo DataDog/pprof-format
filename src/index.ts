@@ -978,27 +978,27 @@ export class Profile extends Message {
     return total
   }
 
-  _encodeSampleTypesToBuffer(buffer: Uint8Array, offset: number, context: EncodeContext): number {
+  #encodeSampleTypesToBuffer(buffer: Uint8Array, offset: number, context: EncodeContext): number {
     return encodeMessageArrayField(buffer, offset, ProfileField.sampleType, this.sampleType, context)
   }
 
-  _encodeSamplesToBuffer(buffer: Uint8Array, offset: number, context: EncodeContext): number {
+  #encodeSamplesToBuffer(buffer: Uint8Array, offset: number, context: EncodeContext): number {
     return encodeMessageArrayField(buffer, offset, ProfileField.sample, this.sample, context)
   }
 
-  _encodeMappingsToBuffer(buffer: Uint8Array, offset: number, context: EncodeContext): number {
+  #encodeMappingsToBuffer(buffer: Uint8Array, offset: number, context: EncodeContext): number {
     return encodeMessageArrayField(buffer, offset, ProfileField.mapping, this.mapping, context)
   }
 
-  _encodeLocationsToBuffer(buffer: Uint8Array, offset: number, context: EncodeContext): number {
+  #encodeLocationsToBuffer(buffer: Uint8Array, offset: number, context: EncodeContext): number {
     return encodeMessageArrayField(buffer, offset, ProfileField.location, this.location, context)
   }
 
-  _encodeFunctionsToBuffer(buffer: Uint8Array, offset: number, context: EncodeContext): number {
+  #encodeFunctionsToBuffer(buffer: Uint8Array, offset: number, context: EncodeContext): number {
     return encodeMessageArrayField(buffer, offset, ProfileField.function, this.function, context)
   }
 
-  _encodeBasicValuesToBuffer(buffer: Uint8Array, offset: number, context: EncodeContext): number {
+  #encodeBasicValuesToBuffer(buffer: Uint8Array, offset: number, context: EncodeContext): number {
     offset = encodeNumberField(buffer, offset, ProfileField.dropFrames, this.dropFrames)
     offset = encodeNumberField(buffer, offset, ProfileField.keepFrames, this.keepFrames)
     offset = encodeNumberField(buffer, offset, ProfileField.timeNanos, this.timeNanos)
@@ -1012,37 +1012,37 @@ export class Profile extends Message {
   }
 
   _encodeToBuffer(buffer: Uint8Array, offset: number, context: EncodeContext): number {
-    offset = this._encodeSampleTypesToBuffer(buffer, offset, context)
-    offset = this._encodeSamplesToBuffer(buffer, offset, context)
-    offset = this._encodeMappingsToBuffer(buffer, offset, context)
-    offset = this._encodeLocationsToBuffer(buffer, offset, context)
-    offset = this._encodeFunctionsToBuffer(buffer, offset, context)
+    offset = this.#encodeSampleTypesToBuffer(buffer, offset, context)
+    offset = this.#encodeSamplesToBuffer(buffer, offset, context)
+    offset = this.#encodeMappingsToBuffer(buffer, offset, context)
+    offset = this.#encodeLocationsToBuffer(buffer, offset, context)
+    offset = this.#encodeFunctionsToBuffer(buffer, offset, context)
     offset = this.stringTable._encodeToBuffer(buffer, offset, ProfileField.stringTable)
-    offset = this._encodeBasicValuesToBuffer(buffer, offset, context)
+    offset = this.#encodeBasicValuesToBuffer(buffer, offset, context)
     return offset
   }
 
   /** Like _encodeToBuffer(), but yields between phases. */
-  async _encodeToBufferAsync(buffer: Uint8Array, offset: number, context: EncodeContext): Promise<number> {
-    offset = this._encodeSampleTypesToBuffer(buffer, offset, context)
+  async #encodeToBufferAsync(buffer: Uint8Array, offset: number, context: EncodeContext): Promise<number> {
+    offset = this.#encodeSampleTypesToBuffer(buffer, offset, context)
     await yieldToEventLoop()
 
-    offset = this._encodeSamplesToBuffer(buffer, offset, context)
+    offset = this.#encodeSamplesToBuffer(buffer, offset, context)
     await yieldToEventLoop()
 
-    offset = this._encodeMappingsToBuffer(buffer, offset, context)
+    offset = this.#encodeMappingsToBuffer(buffer, offset, context)
     await yieldToEventLoop()
 
-    offset = this._encodeLocationsToBuffer(buffer, offset, context)
+    offset = this.#encodeLocationsToBuffer(buffer, offset, context)
     await yieldToEventLoop()
 
-    offset = this._encodeFunctionsToBuffer(buffer, offset, context)
+    offset = this.#encodeFunctionsToBuffer(buffer, offset, context)
     await yieldToEventLoop()
 
     offset = this.stringTable._encodeToBuffer(buffer, offset, ProfileField.stringTable)
     await yieldToEventLoop()
 
-    offset = this._encodeBasicValuesToBuffer(buffer, offset, context)
+    offset = this.#encodeBasicValuesToBuffer(buffer, offset, context)
     return offset
   }
 
@@ -1051,7 +1051,7 @@ export class Profile extends Message {
     const context = newEncodeContext()
     const length = this._measure(context)
     buffer = prepareBuffer(buffer, length)
-    verifyEncodedLength(await this._encodeToBufferAsync(buffer, 0, context), length)
+    verifyEncodedLength(await this.#encodeToBufferAsync(buffer, 0, context), length)
     return buffer
   }
 
