@@ -427,6 +427,35 @@ test('decoding a sample of a profile', async (t) => {
   }
 })
 
+test('decodes mixed packed and unpacked sample numbers in order', () => {
+  const locations = '0801' + '0a020203' + '088080808001'
+  const values = '1000' + '120104' + '108080808001'
+  const sample = Sample.decode(hexToBuf(locations + values))
+
+  assert.deepStrictEqual(sample.locationId, [1, 2, 3, 2n ** 28n])
+  assert.deepStrictEqual(sample.value, [0, 4, 2n ** 28n])
+})
+
+test('ignores incomplete unpacked sample numbers at the end of a range', () => {
+  const preceding = '0805' + '1007'
+  for (const tag of ['08', '10']) {
+    for (const tail of [tag, tag + '80']) {
+      const buffer = hexToBuf(preceding + tail + '01')
+      const sample = Sample.decode(buffer, 0, buffer.length - 1)
+      assert.deepStrictEqual(sample.locationId, [5])
+      assert.deepStrictEqual(sample.value, [7])
+    }
+  }
+})
+
+test('decodes an unpacked field whose range extends past the input', () => {
+  const buffer = hexToBuf('080510')
+  const sample = Sample.decode(buffer, 0, buffer.length + 1)
+  assert.deepStrictEqual(sample.locationId, [5])
+  assert.deepStrictEqual(sample.value, [0])
+  assert.deepStrictEqual(Sample.decode(hexToBuf('08'), 0, 2).locationId, [0])
+})
+
 test('decoding locations and functions of a profile', async (t) => {
   const unknownField = '7801'
   const location = new Location({ id: 1, mappingId: 2, address: 3, line: [{ functionId: 4, line: 5 }], isFolded: true })
