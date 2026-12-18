@@ -293,6 +293,21 @@ const profileEncodings = [
   { field: 'comment', value: '6a020b0c' },
 ]
 
+test('Profile keeps its phase writers private', () => {
+  const profile = new Profile()
+  for (const method of [
+    '_encodeSampleTypesToBuffer',
+    '_encodeSamplesToBuffer',
+    '_encodeMappingsToBuffer',
+    '_encodeLocationsToBuffer',
+    '_encodeFunctionsToBuffer',
+    '_encodeBasicValuesToBuffer',
+    '_encodeToBufferAsync',
+  ]) {
+    assert.strictEqual(Reflect.has(profile, method), false, method)
+  }
+})
+
 test('Profile', async (t) => {
   await constructs(t, Profile, profileData, profileEncodings)
   await encodes(t, Profile, profileData, profileEncodings)

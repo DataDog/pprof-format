@@ -204,6 +204,11 @@ test('ExportProfilesServiceRequest', async (t) => {
   })
 })
 
+test('ProfilesData and ProfilesDictionary keep their async writers private', () => {
+  assert.strictEqual(Reflect.has(new ProfilesData(), '_encodeToBufferAsync'), false)
+  assert.strictEqual(Reflect.has(new ProfilesDictionary(), '_encodeToBufferAsync'), false)
+})
+
 test('ExportProfilesServiceRequest.encodeAsync', async (t) => {
   await t.test('encodes the same bytes as encode() and protobufjs', async () => {
     const input = exampleRequest()
