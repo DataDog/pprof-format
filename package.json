@@ -75,7 +75,7 @@
     "eslint": "^10.17.0",
     "protobufjs": "^8.8.1",
     "protobufjs-cli": "^2.7.1",
-    "tshy": "^4.1.4",
+    "tshy": "^5.1.0",
     "typescript": "^6.0.3"
   },
   "overrides": {
