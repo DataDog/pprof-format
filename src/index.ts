@@ -334,12 +334,19 @@ export class Sample extends Message {
         case SampleField.locationId << 3 | kTypeLengthDelim:
           locationId = pushAll((stackDecoder ??= createStackDecoder())(buffer, valueStart, index), locationId)
           break
-        case SampleField.locationId << 3 | kTypeVarInt:
-          locationId = pushAll(decodeNumbers(buffer, valueStart, index), locationId)
-          break
         case SampleField.value << 3 | kTypeLengthDelim:
-        case SampleField.value << 3 | kTypeVarInt:
           values = pushAll(decodeNumbers(buffer, valueStart, index), values)
+          break
+        case SampleField.locationId << 3 | kTypeVarInt:
+        case SampleField.value << 3 | kTypeVarInt:
+          // Ignore a varint cut off by the end of the sample
+          if (index > valueStart && (buffer[index - 1] & 0b10000000) === 0) {
+            if (tag === (SampleField.locationId << 3 | kTypeVarInt)) {
+              locationId = push(value ?? 0, locationId)
+            } else {
+              values = push(value ?? 0, values)
+            }
+          }
           break
         case SampleField.label << 3 | kTypeLengthDelim:
           label = push(Label.decode(buffer, valueStart, index), label)
